@@ -1,0 +1,47 @@
+#requires -Version 5.1
+$ErrorActionPreference='Stop'
+$ffmpeg='C:\FFmpeg\bin\ffmpeg.exe'
+if(-not(Test-Path -LiteralPath $ffmpeg)){ $ffmpeg=(Get-Command ffmpeg.exe -CommandType Application).Source }
+$ffprobe=Join-Path (Split-Path -Parent $ffmpeg) 'ffprobe.exe'
+$extractor=Join-Path $PSScriptRoot 'VideoToFrames.ps1'
+$fixture=Join-Path ([IO.Path]::GetTempPath()) ('VideoToFrames-test-'+[Guid]::NewGuid().ToString('N'))
+[void][IO.Directory]::CreateDirectory($fixture)
+function Check($ok,[string]$message){ if(-not $ok){throw $message}; Write-Output "PASS: $message" }
+function Extract([string]$source,[string]$format='png',[int]$expected=0){
+  $raw=& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $extractor -Video $source -Format $format -FFmpegPath $ffmpeg -Json
+  $code=$LASTEXITCODE
+  if($code -ne $expected){throw "Wrong exit code $code (expected $expected). $raw"}
+  return ($raw | ConvertFrom-Json)
+}
+try {
+  $clip=Join-Path $fixture ('RC [%] caf'+[char]0x00e9+'.mkv')
+  # Irregular gaps: retain source frame numbers 0, 1, 4, 5, 6, and 9.
+  & $ffmpeg -nostdin -loglevel error -y -f lavfi -i 'testsrc=size=64x48:rate=10:duration=1' -vf 'select=lt(mod(n\,5)\,2)+eq(mod(n\,5)\,4)' -fps_mode passthrough -c:v ffv1 $clip
+  if($LASTEXITCODE -ne 0){throw 'Fixture generation failed'}
+  $hash=(Get-FileHash -LiteralPath $clip).Hash
+  $times=@(& $ffprobe -v error -select_streams v:0 -show_entries frame=best_effort_timestamp -of csv=p=0 $clip)
+  Check (($times -join ',') -eq '0,100,400,500,600,900') 'Fixture has six irregularly spaced frames'
+  $a=Extract $clip
+  Check ($a.ok -and $a.frames -eq 6 -and (Split-Path -Parent $a.folder) -eq $fixture) 'All six frames are saved beside the video'
+  $actual=@(Get-ChildItem -LiteralPath $a.folder -File | Sort-Object Name | ForEach-Object Name)
+  Check (($actual -join ',') -eq ((1..6 | ForEach-Object { 'frame_{0:D9}.png' -f $_ }) -join ',')) 'Frames have sequential filenames'
+  Push-Location -LiteralPath $a.folder
+  try {
+    $src=@(& $ffmpeg -v error -i $clip -map 0:V:0 -pix_fmt rgb24 -fps_mode passthrough -f framehash '-' | Where-Object {$_ -notmatch '^#'} | ForEach-Object { ($_ -split ',')[-1].Trim() })
+    $out=@(& $ffmpeg -v error -i 'frame_%09d.png' -pix_fmt rgb24 -f framehash '-' | Where-Object {$_ -notmatch '^#'} | ForEach-Object { ($_ -split ',')[-1].Trim() })
+  } finally { Pop-Location }
+  Check ($src.Count -eq 6 -and ($src -join ',') -eq ($out -join ',')) 'All PNG pixels match the source frames in order'
+  $b=Extract $clip jpg
+  Check ($b.ok -and $b.frames -eq 6 -and $b.folder -eq ($a.folder+'-2') -and (Test-Path -LiteralPath (Join-Path $b.folder 'frame_000000006.jpg'))) 'JPEG rerun creates a separate folder'
+  Check ($hash -eq (Get-FileHash -LiteralPath $clip).Hash) 'The original video was not changed'
+  $c=Extract (Join-Path $fixture 'missing.mp4') png 1
+  Check (-not $c.ok -and $null -eq $c.partialFolder) 'Missing input returns a clean JSON error'
+  $bad=Join-Path $fixture 'not-a-video.mp4'; [IO.File]::WriteAllText($bad,'not a video')
+  $d=Extract $bad png 1
+  Check (-not $d.ok -and $null -eq $d.partialFolder -and -not (Test-Path -LiteralPath (Join-Path $fixture 'not-a-video_frames'))) 'Bad input does not make a finished folder'
+} finally {
+  $resolved=(Resolve-Path -LiteralPath $fixture).ProviderPath
+  if($resolved -eq $fixture -and (Split-Path -Leaf $resolved) -match '^VideoToFrames-test-[a-f0-9]{32}$' -and (Split-Path -Parent $resolved) -eq [IO.Path]::GetTempPath().TrimEnd('\')){
+    Remove-Item -LiteralPath $resolved -Recurse -Force
+  }
+}

@@ -1,0 +1,20 @@
+# Keep personal media and generated frames local.
+/RC-clip-review/
+*_frames/
+*_frames-*/
+.VideoToFrames-partial-*/
+*.zip
+*.mp4
+*.mkv
+*.mov
+*.avi
+*.webm
+*.m4v
+*.wmv
+*.mpg
+*.mpeg
+*.m2ts
+*.mts
+*.ts
+/ffmpeg.exe
+/ffprobe.exe
