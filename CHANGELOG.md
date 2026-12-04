@@ -1,7 +1,7 @@
 # Changelog
 
-## First public version
+## 1.0.0
 
 - Save every video frame as a numbered PNG or JPG beside the original video.
 - Run again without overwriting earlier frames. The original video stays untouched.
-- Use the Windows file picker or run from the command line with JSON output.
+- Open the Windows launcher with its own icon, or run from the command line with JSON output.

@@ -18,3 +18,4 @@
 *.ts
 /ffmpeg.exe
 /ffprobe.exe
+/dist/

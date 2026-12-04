@@ -1,22 +1,27 @@
 # VideoToFrames
 
-Double-click **VideoToFrames.cmd** and choose a video. The tool saves numbered PNG images beside it. For example, `holiday.mp4` creates `holiday_frames\frame_000000001.png`. Run it again and you get a new folder rather than overwriting anything.
+Extract every frame from a video as a numbered PNG or JPG on Windows. The original video stays untouched, and the app works locally.
 
-Requires Windows PowerShell 5.1 or newer and FFmpeg 6 or newer. The tool checks for FFmpeg on PATH, alongside the script, and in the Windows drive's FFmpeg folder. No video leaves your computer. Only the first real video track is extracted; cover art is ignored. Every decoded frame is exported in display order without converting to a constant frame rate. PNGs can use a lot of space; choose JPG for smaller files.
+## Quick start
 
-## Command line and AI
+1. Download `VideoToFrames-1.0.0-windows.zip` from [Releases](https://github.com/SeanShaffer88/VideoToFrames/releases) and extract the entire ZIP.
+2. Install [FFmpeg 6 or newer](https://ffmpeg.org/download.html) if you don't have it. Add it to PATH, or place `ffmpeg.exe` beside the scripts. The app also checks `C:\FFmpeg\bin` on a typical Windows installation. FFmpeg isn't bundled.
+3. Open **VideoToFrames.exe** and choose a video. If you downloaded the source instead, open **VideoToFrames.cmd**.
+
+For `holiday.mp4`, the first image is `holiday_frames\frame_000000001.png`. A rerun makes `holiday_frames-2` rather than overwriting earlier images. PNGs can take a lot of space; use JPG for smaller files.
+
+## Command line and local AI
 
 ```powershell
-powershell.exe -NoProfile -File .\VideoToFrames.ps1 -Video "C:\Videos\holiday.mp4" -Format png -Json
+powershell.exe -NoProfile -File .\VideoToFrames.ps1 -Video "C:\Videos\holiday.mp4" -Format jpg -Json
 ```
 
-Use `-Format jpg` for JPEG, or `-FFmpegPath` for a different local FFmpeg executable. With `-Json`, read one JSON object from standard output. Exit code 0 means success and includes `folder` and `frames`; exit code 1 includes `error` and `partialFolder` (if an incomplete run left images). No GUI opens in JSON mode. A local AI needs shell access to this script, permission to read the video, and permission to write beside it.
+With `-Json` the script doesn't open a window. It returns one JSON object with `ok`, `folder`, `frames` and `format` on success (exit 0). Extraction errors return `error` and any `partialFolder` (exit 1). Use `-FFmpegPath` to select a local FFmpeg executable. The caller needs permission to read the source and write beside it.
 
-An incomplete run never gets the finished `_frames` name. Numbered files represent frame order, not timestamps.
+The first real video track is extracted in display order without converting it to a constant frame rate. Cover art is ignored. Filenames show order, not timestamps. An incomplete run never gets the finished `_frames` name.
 
-## What's new
+## Build and test
 
-- Turn a video into one image per frame without changing the original.
-- Extract the same video again without losing your previous images.
+Use Windows PowerShell 5.1 or newer. Run `.\Build-Launcher.ps1` to build the icon-bearing launcher and icon in `dist\`. The EXE needs both scripts beside it. Run `.\Test.ps1` to test extraction using a generated variable-frame-rate clip; it does not use your videos.
 
-Run Test.ps1 to check extraction on a generated variable-frame-rate clip. Nothing in your video folders is used by the test.
+[Changelog](CHANGELOG.md) · [MIT license](LICENSE)
