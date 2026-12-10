@@ -2,6 +2,10 @@
 
 Extract every frame from a video as a numbered PNG or JPG on Windows. The original video stays untouched, and the app works locally.
 
+**On this page:** [Start here](#start-here) · [Guide](#help-and-reference) · [Changelog](CHANGELOG.md)
+
+## Start here
+
 ## Quick start
 
 1. Download `VideoToFrames-1.0.0-windows.zip` from [Releases](https://github.com/SeanShaffer88/VideoToFrames/releases) and extract the entire ZIP.
@@ -9,6 +13,11 @@ Extract every frame from a video as a numbered PNG or JPG on Windows. The origin
 3. Open **VideoToFrames.exe** and choose a video. If you downloaded the source instead, open **VideoToFrames.cmd**.
 
 For `holiday.mp4`, the first image is `holiday_frames\frame_000000001.png`. A rerun makes `holiday_frames-2` rather than overwriting earlier images. PNGs can take a lot of space; use JPG for smaller files.
+
+## Help and reference
+
+<details>
+<summary>Build, tests and automation</summary>
 
 ## Command line and local AI
 
@@ -25,3 +34,5 @@ The first real video track is extracted in display order without converting it t
 Use Windows PowerShell 5.1 or newer. Run `.\Build-Launcher.ps1` to build the icon-bearing launcher and icon in `dist\`. The EXE needs both scripts beside it. Run `.\Test.ps1` to test extraction using a generated variable-frame-rate clip; it does not use your videos.
 
 [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
+
+</details>
