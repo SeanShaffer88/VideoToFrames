@@ -37,12 +37,43 @@ function Find-FFmpeg {
     if($exe.PSIsContainer -or $exe.Extension -ine '.exe'){throw 'Choose the local ffmpeg.exe file.'}
     return $exe.FullName
   }
+  # A PortableApps user's own tool folder remains an override.
+  $appParent=Split-Path -Parent $PSScriptRoot
+  $toolDirs=@(Join-Path $PSScriptRoot 'tools\ffmpeg')
+  if((Split-Path -Leaf $appParent) -ieq 'App'){
+    $toolDirs=@((Join-Path (Split-Path -Parent $appParent) 'Data\FFmpeg\bin'))+$toolDirs
+  }
+  foreach($dir in $toolDirs){
+    $encoder=Join-Path $dir 'ffmpeg.exe'
+    $probe=Join-Path $dir 'ffprobe.exe'
+    if((Test-Path -LiteralPath $encoder -PathType Leaf) -and (Test-Path -LiteralPath $probe -PathType Leaf)){
+      return $encoder
+    }
+  }
   $exe=Get-Command ffmpeg.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
   if($exe) {return $exe.Source}
   foreach($candidate in @((Join-Path $PSScriptRoot 'ffmpeg.exe'),(Join-Path $env:SystemDrive 'FFmpeg\bin\ffmpeg.exe'))) {
     if(Test-Path -LiteralPath $candidate -PathType Leaf){return $candidate}
   }
-  throw 'FFmpeg was not found. Install FFmpeg, add it to PATH, or pass -FFmpegPath.'
+  throw 'FFmpeg was not found. Put ffmpeg.exe and ffprobe.exe in tools\ffmpeg, add FFmpeg to PATH, or pass -FFmpegPath.'
+}
+function Get-FFmpegFingerprint([string]$Executable,$Leases) {
+  $lease=[IO.File]::Open($Executable,'Open','Read','Read')
+  $Leases.Add($lease)
+  $exeHash=Get-HexDigest $lease
+  $dir=Split-Path -Parent $Executable
+  $components=@(Get-ChildItem -LiteralPath $dir -File -Filter '*.dll' | Where-Object {
+    $_.Name -match '^(avcodec|avdevice|avfilter|avformat|avutil|postproc|swresample|swscale)-[0-9]+\.dll$'
+  } | Sort-Object -Property Name)
+  # Static builds keep their existing checkpoint identity.
+  if(-not $components.Count){return $exeHash}
+  $parts=@($exeHash)+@(foreach($component in $components){
+    $componentLease=[IO.File]::Open($component.FullName,'Open','Read','Read')
+    $Leases.Add($componentLease)
+    $component.Name.ToLowerInvariant()+':'+(Get-HexDigest $componentLease)
+  })
+  $binding=[IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes(($parts -join [char]10)))
+  try { Get-HexDigest $binding } finally { $binding.Dispose() }
 }
 function Get-ContactSheetLayout([long]$frameCount,[int]$frameWidth,[int]$frameHeight) {
   $maxSide=8192
@@ -506,8 +537,8 @@ try {
 
   $ffmpegHash=$null
   if(-not $Preflight -and @($jobs | Where-Object {$_.file}).Count){
-    $ffmpegLease=[IO.File]::Open($ffmpeg,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
-    $ffmpegHash=Get-HexDigest $ffmpegLease
+    $ffmpegLeases=New-Object 'Collections.Generic.List[System.IO.FileStream]'
+    $ffmpegHash=Get-FFmpegFingerprint $ffmpeg $ffmpegLeases
   }
   $results=New-Object 'Collections.Generic.List[object]'
   foreach($job in $jobs) {
@@ -536,5 +567,5 @@ try {
   if($Json){$result | ConvertTo-Json -Compress}else{Write-Result $result}
   exit 1
 } finally {
-  if($ffmpegLease){$ffmpegLease.Dispose()}
+  foreach($lease in $ffmpegLeases){$lease.Dispose()}
 }
