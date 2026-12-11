@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0
+
+- Continue an interrupted extraction without saving the same frames again. The app checks earlier frames before it uses them.
+- Select animated GIFs in the file picker. The app saves one pass through the animation.
+- Choose Windows Setup or a PortableApps installer. The installer and the portable launcher show the app icon.
+
 ## 1.1.0
 
 - View all frames in one grid called `contact-sheet.png`. The app also saves each frame as a separate image.

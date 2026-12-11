@@ -14,7 +14,7 @@ internal static class Launcher
             string command = Path.Combine(directory, "VideoToFrames.cmd");
             string script = Path.Combine(directory, "VideoToFrames.ps1");
             if (!File.Exists(command) || !File.Exists(script))
-                throw new FileNotFoundException("Extract the entire ZIP before opening VideoToFrames.exe.");
+                throw new FileNotFoundException("VideoToFrames files are missing. Keep the app files together, or install the app again.");
             var start = new ProcessStartInfo(command) { WorkingDirectory = directory, UseShellExecute = true };
             using (Process.Start(start)) { }
         }
