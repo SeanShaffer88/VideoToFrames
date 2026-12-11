@@ -8,9 +8,9 @@ Extract every frame from a video or an animated GIF as a numbered PNG or JPG on 
 
 ## Quick start
 
-1. Download the Windows ZIP from the [latest release](https://github.com/SeanShaffer88/VideoToFrames/releases/latest) and extract it.
-2. Install [FFmpeg 6 or newer](https://ffmpeg.org/download.html) if you don't have it. Add it to PATH, or place `ffmpeg.exe` and `ffprobe.exe` beside the scripts. The app also checks `C:\FFmpeg\bin` on a typical Windows installation. The ZIP does not include FFmpeg.
-3. Open **VideoToFrames.exe**. Choose one video, or hold **Ctrl** or **Shift** to select more than one. If you use the source files instead, open **VideoToFrames.cmd**.
+1. Choose a format from [Releases](https://github.com/SeanShaffer88/VideoToFrames/releases). Use **Setup** for a normal Windows install, **PortableApps** for a folder you can move, or the **ZIP** if the release only has a ZIP. Extract the entire ZIP before you open the app.
+2. Install [FFmpeg 6 or newer](https://ffmpeg.org/download.html) if you do not already have it. None of the packages include FFmpeg. Add the folder that contains ffmpeg.exe and ffprobe.exe to PATH. For PortableApps, you can put both files in the portable folder's Data\FFmpeg\bin instead. They stay with the app when you move it and when you upgrade it.
+3. Open **VideoToFrames**. In the PortableApps folder, open **VideoToFramesPortable.exe**. Choose a video or GIF, or hold **Ctrl** or **Shift** to select more than one. If you use the source files, open **VideoToFrames.cmd**.
 
 For `holiday.mp4`, the first image is `holiday_frames\frame_000000001.png`. Open `holiday_frames\contact-sheet.png` to see all frames from left to right, then top to bottom. Thumbnails get smaller for long videos; the full-size frames do not change. A rerun makes `holiday_frames-2` rather than overwriting earlier images. PNGs can take a lot of space; use JPG for smaller files.
 
@@ -51,7 +51,7 @@ The first real video track is extracted in display order without converting it t
 
 Use Windows PowerShell 5.1 or newer. Run `.\Build-Launcher.ps1` to build the icon-bearing launcher and icon in `dist\`. The EXE needs both scripts beside it. Run `.\Test.ps1` to test extraction, batch results, and large-job warnings with generated videos. It does not use your videos.
 
-See [developer notes](DEVELOPER-NOTES.md) for release checks and known limits.
+See [Windows packaging](packaging/README.md) for package builds, and [developer notes](DEVELOPER-NOTES.md) for release checks and known limits.
 
 [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
 
