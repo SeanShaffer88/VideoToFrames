@@ -1,0 +1,52 @@
+name: Windows packages
+on:
+  pull_request:
+    paths:
+      - '**.ps1'
+      - '**.cmd'
+      - '**.cs'
+      - 'packaging/**'
+      - 'CHANGELOG.md'
+      - '.github/workflows/package-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and inspect Setup and PortableApps packages
+        shell: pwsh
+        run: |
+          $match = Select-String -LiteralPath 'CHANGELOG.md' -Pattern '^## (0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\s*$' | Select-Object -First 1
+          if (-not $match) { throw 'Add the package version to CHANGELOG.md before building.' }
+          $version = $match.Line.Substring(3).Trim()
+          ./packaging/Build-Packages.ps1 -Version $version -OutputDirectory dist/packages -ToolCache "$env:RUNNER_TEMP/vtf-tools" -FetchBuildTools
+      - name: Prove the extracted root launcher runs the packaged script
+        shell: pwsh
+        run: |
+          $ffmpeg = Get-Command ffmpeg.exe -ErrorAction SilentlyContinue
+          $ffmpegDirectory = if ($ffmpeg) { Split-Path -Parent $ffmpeg.Source }
+          $argsForTest = @{ PortableRoot = 'dist/packages/work/verified package with spaces' }
+          if ($ffmpegDirectory -and (Test-Path -LiteralPath (Join-Path $ffmpegDirectory 'ffprobe.exe'))) {
+            $argsForTest.FFmpegDirectory = $ffmpegDirectory
+          } else {
+            Write-Host 'Runner FFmpeg and ffprobe unavailable; perform the root launcher JSON error check only.'
+          }
+          ./packaging/Test-PackagedLaunch.ps1 @argsForTest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VideoToFrames-Windows-packages
+          if-no-files-found: error
+          path: |
+            dist/packages/*Setup.exe
+            dist/packages/*.paf.exe
+            dist/packages/SHA256SUMS.txt
+            dist/packages/work/embedded-icons.json

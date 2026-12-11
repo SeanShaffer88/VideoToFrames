@@ -1,0 +1,12 @@
+program_name = "VideoToFrames"
+version = "0.0.0"
+publisher = "Sean Shaffer"
+tagline = "Save every video or GIF frame as an image."
+exe_name = "VideoToFrames.exe"
+license_file = "LICENSE"
+icon_file = "VideoToFrames.ico"
+default_scope = "user"
+default_desktop = true
+default_start_menu = true
+show_autostart = false
+compression = "deflate"
