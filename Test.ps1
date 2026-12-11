@@ -14,6 +14,15 @@ function Extract([string]$source,[string]$format='png',[int]$expected=0){
   if($code -ne $expected){throw "Wrong exit code $code (expected $expected). $raw"}
   return ($raw | ConvertFrom-Json)
 }
+function Run-Json([int]$expected,[string[]]$switches){
+  $raw=& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $extractor -FFmpegPath $ffmpeg -Json @switches
+  $code=$LASTEXITCODE
+  if($code -ne $expected){throw "Wrong exit code $code (expected $expected). $raw"}
+  return ($raw | ConvertFrom-Json)
+}
+function Write-Batch([string]$path,[string[]]$videos){
+  [IO.File]::WriteAllText($path,(ConvertTo-Json -InputObject $videos),(New-Object Text.UTF8Encoding $false))
+}
 
 function Check-ContactSheet($result,[int]$columns,[int]$rows,[int]$cellWidth,[int]$cellHeight){
   Check ($result.contactSheet -eq (Join-Path $result.folder 'contact-sheet.png')) 'JSON names the contact sheet'
@@ -50,6 +59,7 @@ try {
   Check (($times -join ',') -eq '0,100,400,500,600,900') 'Fixture has six irregularly spaced frames'
   $a=Extract $clip
   Check ($a.ok -and $a.frames -eq 6 -and (Split-Path -Parent $a.folder) -eq $fixture) 'All six frames are saved beside the video'
+  Check (($a.PSObject.Properties.Name -join ',') -eq 'ok,video,folder,frames,format,contactSheet') 'Default single-video JSON is unchanged'
   $actual=@(Get-ChildItem -LiteralPath $a.folder -Filter 'frame_*.png' -File | Sort-Object Name | ForEach-Object Name)
   Check (($actual -join ',') -eq ((1..6 | ForEach-Object { 'frame_{0:D9}.png' -f $_ }) -join ',')) 'Frames have sequential filenames'
   Push-Location -LiteralPath $a.folder
@@ -83,6 +93,46 @@ try {
   $bad=Join-Path $fixture 'not-a-video.mp4'; [IO.File]::WriteAllText($bad,'not a video')
   $d=Extract $bad png 1
   Check (-not $d.ok -and $null -eq $d.partialFolder -and -not (Test-Path -LiteralPath (Join-Path $fixture 'not-a-video_frames'))) 'Bad input does not make a finished folder'
+
+  $batchList=Join-Path $fixture 'video list.json'
+  $clipOtherExt=[IO.Path]::ChangeExtension($clip,'.avi')
+  Copy-Item -LiteralPath $clip -Destination $clipOtherExt
+  Write-Batch $batchList @($clip,$bad,$clipOtherExt)
+  $batch=Run-Json 1 @('-BatchList',$batchList)
+  Check (-not $batch.ok -and $batch.total -eq 3 -and $batch.succeeded -eq 2 -and $batch.failed -eq 1) 'A batch saves both valid videos despite a failure'
+  Check (($batch.results.video -join '|') -eq (@($clip,$bad,$clipOtherExt) -join '|')) 'Batch results keep input order'
+  Check (-not $batch.results[1].ok -and $null -eq $batch.results[1].partialFolder -and $batch.results[2].ok) 'The bad video has its own result and does not stop the queue'
+  Check ($batch.results[0].folder -eq ($a.folder+'-3') -and $batch.results[2].folder -eq ($a.folder+'-4') -and
+    (Get-FileHash -LiteralPath $batch.results[0].contactSheet).Hash -eq $sheetHash -and
+    (Test-Path -LiteralPath $batch.results[2].contactSheet -PathType Leaf)) 'Same-stem videos receive separate numbered folders'
+  Check ($batch.results[0].PSObject.Properties.Name -notcontains 'warnings') 'Batch runs skip preflight unless requested'
+  Write-Batch $batchList @($odd)
+  $one=Run-Json 0 @('-BatchList',$batchList,'-WarnLarge')
+  Check ($one.ok -and $one.results -is [array] -and $one.results.Count -eq 1 -and $one.results[0].warnings.Count -eq 0 -and
+    $one.results[0].estimate.metadataAvailable) 'A one-item batch keeps the batch format and includes opt-in estimates'
+  [IO.File]::WriteAllText($batchList,'["valid",null]')
+  $invalid=Run-Json 1 @('-BatchList',$batchList)
+  Check (-not $invalid.ok -and $invalid.error -match 'nonempty video path') 'Invalid list entries are rejected before extraction'
+
+  $largeSheet=Join-Path $fixture 'large sheet.mp4'
+  $longJob=Join-Path $fixture 'long job.mp4'
+  & $ffmpeg -nostdin -loglevel error -y -f lavfi -i 'color=c=black:s=640x360:r=60:d=6' -c:v mpeg4 -threads 1 $largeSheet
+  if($LASTEXITCODE -ne 0){throw 'Large contact sheet fixture generation failed'}
+  & $ffmpeg -nostdin -loglevel error -y -f lavfi -i 'color=c=black:s=32x32:r=30:d=201' -c:v mpeg4 -threads 1 $longJob
+  if($LASTEXITCODE -ne 0){throw 'Long job fixture generation failed'}
+  Write-Batch $batchList @($largeSheet,$longJob,$bad)
+  $plan=Run-Json 0 @('-BatchList',$batchList,'-Preflight')
+  Check ($plan.ok -and $plan.succeeded -eq 3 -and $plan.results[0].warnings.Count -eq 1 -and
+    $plan.results[0].warnings[0].code -eq 'large_contact_sheet') 'A short video can warn only about its contact sheet'
+  $dimensions=$plan.results[0].estimate.contactSheet
+  Check ($dimensions.width -eq 6116 -and $dimensions.height -eq 3456 -and $plan.results[0].estimate.frames -eq 360) 'The warning uses the same thumbnail limits as the contact sheet'
+  Check ($plan.results[1].warnings.Count -eq 1 -and $plan.results[1].warnings[0].code -eq 'long_extraction' -and
+    $plan.results[1].estimate.frames -eq 6030) 'Many small frames warn about extraction without warning about the sheet'
+  Check (-not $plan.results[2].estimate.metadataAvailable -and $null -eq $plan.results[2].estimate.frames -and $null -eq
+    $plan.results[2].estimate.contactSheet) 'Missing metadata is unknown, not a zero-frame estimate'
+  Check (-not (Test-Path -LiteralPath (Join-Path $fixture 'large sheet_frames')) -and
+    -not (Test-Path -LiteralPath (Join-Path $fixture 'long job_frames')) -and
+    -not (Get-ChildItem -LiteralPath $fixture -Directory -Filter '.VideoToFrames-partial-*' -Force)) 'Preflight creates no output or staging folders'
 } finally {
   $resolved=(Resolve-Path -LiteralPath $fixture).ProviderPath
   if($resolved -eq $fixture -and (Split-Path -Leaf $resolved) -match '^VideoToFrames-test-[a-f0-9]{32}$' -and (Split-Path -Parent $resolved) -eq [IO.Path]::GetTempPath().TrimEnd('\')){
