@@ -8,13 +8,13 @@ Extract every frame from a video as a numbered PNG or JPG on Windows. A separate
 
 ## Quick start
 
-1. Download `VideoToFrames-1.0.0-windows.zip` from [Releases](https://github.com/SeanShaffer88/VideoToFrames/releases) and extract the entire ZIP.
-2. Install [FFmpeg 6 or newer](https://ffmpeg.org/download.html) if you don't have it. Add it to PATH, or place `ffmpeg.exe` beside the scripts. The app also checks `C:\FFmpeg\bin` on a typical Windows installation. FFmpeg isn't bundled.
-3. Open **VideoToFrames.exe** and choose a video. If you downloaded the source instead, open **VideoToFrames.cmd**.
+1. Download the Windows ZIP from the [latest release](https://github.com/SeanShaffer88/VideoToFrames/releases/latest) and extract it.
+2. Install [FFmpeg 6 or newer](https://ffmpeg.org/download.html) if you don't have it. Add it to PATH, or place `ffmpeg.exe` and `ffprobe.exe` beside the scripts. The app also checks `C:\FFmpeg\bin` on a typical Windows installation. The ZIP does not include FFmpeg.
+3. Open **VideoToFrames.exe**. Choose one video, or hold **Ctrl** or **Shift** to select more than one. If you use the source files instead, open **VideoToFrames.cmd**.
 
 For `holiday.mp4`, the first image is `holiday_frames\frame_000000001.png`. Open `holiday_frames\contact-sheet.png` to see all frames from left to right, then top to bottom. Thumbnails get smaller for long videos; the full-size frames do not change. A rerun makes `holiday_frames-2` rather than overwriting earlier images. PNGs can take a lot of space; use JPG for smaller files.
 
-**Using the current source?** Open **VideoToFrames.cmd** and hold **Ctrl** or **Shift** to select more than one video. Each video gets its own folder, even if two videos share a name. If one video fails, the others still run. The picker warns once before a batch if extraction may take a while or a contact sheet may be large. Select **OK** to continue or **Cancel** to save nothing. To open the picker without warnings, run `powershell.exe -NoProfile -STA -File .\VideoToFrames.ps1 -SkipLargeWarnings`.
+Each video gets its own folder, even if two videos share a name. If one video fails, the others still run. The picker shows one warning if extraction can take a long time or make a large contact sheet. Select **OK** to continue or **Cancel** to save nothing. To open the picker without warnings, run `powershell.exe -NoProfile -STA -File .\VideoToFrames.ps1 -SkipLargeWarnings`.
 
 ## Help and reference
 
@@ -29,7 +29,7 @@ powershell.exe -NoProfile -File .\VideoToFrames.ps1 -Video "C:\Videos\holiday.mp
 
 With `-Json` the script doesn't open a window. It returns one JSON object with `ok`, `folder`, `frames`, `format` and `contactSheet` on success (exit 0). Extraction errors return `error` and any `partialFolder` (exit 1). Use `-FFmpegPath` to select a local FFmpeg executable. The caller needs permission to read the source and write beside it.
 
-To use a batch from the current source, save an ordered list of paths in a UTF-8 JSON file, for example `["C:/Videos/first.mp4", "C:/Videos/second.mkv"]`. Relative paths use your current folder.
+To use a batch, save an ordered list of paths in a UTF-8 JSON file, for example `["C:/Videos/first.mp4", "C:/Videos/second.mkv"]`. Relative paths use your current folder.
 
 ```powershell
 powershell.exe -NoProfile -File .\VideoToFrames.ps1 -BatchList .\videos.json -Format jpg -Json
@@ -45,6 +45,8 @@ The first real video track is extracted in display order without converting it t
 ## Build and test
 
 Use Windows PowerShell 5.1 or newer. Run `.\Build-Launcher.ps1` to build the icon-bearing launcher and icon in `dist\`. The EXE needs both scripts beside it. Run `.\Test.ps1` to test extraction, batch results, and large-job warnings with generated videos. It does not use your videos.
+
+See [developer notes](DEVELOPER-NOTES.md) for release checks and known limits.
 
 [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
 

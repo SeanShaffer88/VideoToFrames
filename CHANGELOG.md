@@ -1,10 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
-- Save all frames in one grid called `contact-sheet.png`. The individual frame files stay in the same folder.
+- View all frames in one grid called `contact-sheet.png`. The app also saves each frame as a separate image.
 - Select more than one video at a time. If one video fails, the other videos still run.
-- Get an optional warning before a long job or a large contact sheet. Cancel to save nothing.
+- Get an optional warning if extraction can take a long time or make a large contact sheet. Cancel to save nothing.
 
 ## 1.0.0
 
