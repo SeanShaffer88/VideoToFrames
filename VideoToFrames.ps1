@@ -15,7 +15,10 @@ if($Help) {
 $stage=$null; $source=$null; $log=$null
 function Emit-Result($result) {
   if($Json) { $result | ConvertTo-Json -Compress }
-  elseif($result.ok) { Write-Output "Saved $($result.frames) $($result.format.ToUpperInvariant()) frames to: $($result.folder)" }
+  elseif($result.ok) {
+    Write-Output "Saved $($result.frames) $($result.format.ToUpperInvariant()) frames to: $($result.folder)"
+    Write-Output "Contact sheet: $($result.contactSheet)"
+  }
   else { [Console]::Error.WriteLine($result.error); if($result.partialFolder){[Console]::Error.WriteLine("Incomplete run: $($result.partialFolder)")} }
 }
 function Find-FFmpeg {
@@ -30,6 +33,53 @@ function Find-FFmpeg {
     if(Test-Path -LiteralPath $candidate -PathType Leaf){return $candidate}
   }
   throw 'FFmpeg was not found. Install FFmpeg, add it to PATH, or pass -FFmpegPath.'
+}
+function New-ContactSheet([string]$directory,[string]$frameFormat,[long]$frameCount) {
+  # Keep one decoded frame in memory. Bound the output even for long videos.
+  $maxSide=8192
+  $columns=[int][Math]::Ceiling([Math]::Sqrt($frameCount))
+  $rows=[int][Math]::Ceiling($frameCount / $columns)
+  if($columns -gt $maxSide -or $rows -gt $maxSide){throw 'There are too many frames for one contact sheet.'}
+  $slotWidth=[int][Math]::Floor($maxSide / $columns)
+  $slotHeight=[int][Math]::Floor($maxSide / $rows)
+  $gap=if([Math]::Min($slotWidth,$slotHeight) -ge 16){2}else{0}
+  $widthLimit=[Math]::Min(320,$slotWidth-$gap)
+  $heightLimit=[Math]::Min(240,$slotHeight-$gap)
+
+  Add-Type -AssemblyName System.Drawing
+  $first=[Drawing.Image]::FromFile((Join-Path $directory ('frame_000000001.'+$frameFormat)))
+  try {
+    $scale=[Math]::Min(1.0,[Math]::Min($widthLimit / $first.Width,$heightLimit / $first.Height))
+    $width=[int][Math]::Max(1,[Math]::Floor($first.Width * $scale))
+    $height=[int][Math]::Max(1,[Math]::Floor($first.Height * $scale))
+  } finally {$first.Dispose()}
+
+  $sheet=New-Object Drawing.Bitmap ($columns*$width+($columns-1)*$gap),($rows*$height+($rows-1)*$gap)
+  try {
+    $graphics=[Drawing.Graphics]::FromImage($sheet)
+    try {
+      $graphics.Clear([Drawing.Color]::FromArgb(24,24,24))
+      $graphics.InterpolationMode=[Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+      for([long]$index=0;$index -lt $frameCount;$index++) {
+        $framePath=Join-Path $directory ('frame_{0:D9}.{1}' -f ($index+1),$frameFormat)
+        $frame=[Drawing.Image]::FromFile($framePath)
+        try {
+          $scale=[Math]::Min(1.0,[Math]::Min($width / $frame.Width,$height / $frame.Height))
+          $w=[int][Math]::Max(1,[Math]::Floor($frame.Width * $scale))
+          $h=[int][Math]::Max(1,[Math]::Floor($frame.Height * $scale))
+          $x=[int](($index % $columns)*($width+$gap)+[Math]::Floor(($width-$w)/2))
+          $y=[int]([Math]::Floor($index / $columns)*($height+$gap)+[Math]::Floor(($height-$h)/2))
+          if($w -eq $frame.Width -and $h -eq $frame.Height){
+            $graphics.DrawImageUnscaled($frame,$x,$y)
+          } else {
+            $box=New-Object Drawing.Rectangle $x,$y,$w,$h
+            $graphics.DrawImage($frame,$box,0,0,$frame.Width,$frame.Height,[Drawing.GraphicsUnit]::Pixel)
+          }
+        } finally {$frame.Dispose()}
+      }
+    } finally {$graphics.Dispose()}
+    $sheet.Save((Join-Path $directory 'contact-sheet.png'),[Drawing.Imaging.ImageFormat]::Png)
+  } finally {$sheet.Dispose()}
 }
 try {
   if(-not $Video) {
@@ -72,6 +122,9 @@ try {
   [long]$count=0
   foreach($frame in [IO.Directory]::EnumerateFiles($stage, 'frame_*.'+$Format)){ $count++ }
   if($count -eq 0){throw 'No video frames were found.'}
+  if(-not $Json){Write-Host 'Making the contact sheet.'}
+  try { New-ContactSheet $stage $Format $count }
+  catch { throw "The frames were extracted, but the contact sheet could not be saved. $($_.Exception.Message)" }
   $suffix=1
   while($true) {
     $name=if($suffix -eq 1){$stem}else{"$stem-$suffix"}
@@ -84,7 +137,7 @@ try {
     }
     $suffix++
   }
-  Emit-Result ([ordered]@{ok=$true; video=$source; folder=$folder; frames=$count; format=$Format})
+  Emit-Result ([ordered]@{ok=$true; video=$source; folder=$folder; frames=$count; format=$Format; contactSheet=(Join-Path $folder 'contact-sheet.png')})
   exit 0
 } catch {
   if($stage -and [IO.Directory]::Exists($stage)) {
