@@ -1,5 +1,12 @@
 # Developer notes
 
+## Resume checkpoints
+
+- Keep FFmpeg's atomic image writes enabled. Each process writes to its own `attempt-*` folder. A process that survives a closed window must not write into the new process's folder.
+- The hidden manifest binds the source path digest, source bytes, format, FFmpeg executable, and extraction rules. Bump the recipe number when extraction rules change. A checkpoint journal saves a 64-character SHA-256 and one LF per frame. Flush the record before moving its image into `ready`. An incomplete record or a record without its image must not advance the verified frame count.
+- Re-decode from the start and select by frame number, not time. [FFmpeg's filter reset](https://ffmpeg.org/ffmpeg.html#Advanced-Video-options) can restart its frame count after a stream change, so disable reset during resume. Check VFR and looping GIF output against a fresh extraction.
+- Only an explicit `-Resume` command can return a completed result. It must check every frame and the contact sheet. Leave a changed result untouched; start a new folder instead. Hold the checkpoint lock while using a partial result.
+
 ## 1.1.0: Contact sheets, batch jobs, and warnings
 
 - The launcher opens `VideoToFrames.cmd`. The CMD file opens `VideoToFrames.ps1` in Windows PowerShell 5.1. Keep these three files together in the release ZIP. FFmpeg and FFprobe are not in the ZIP.
@@ -9,3 +16,11 @@
 - Do not create staging folders before the picker warning. When two inputs have the same base name, keep their results in separate folders. Do not replace earlier results.
 
 Run `Test.ps1` with FFmpeg and FFprobe. On Windows 11, select the long-job and large-sheet fixtures in one picker. Check for one warning. Cancel and make sure there are no output folders or changes to the inputs.
+
+## 1.2.0 package verification
+
+- Code merge: 66d293095c3fc0eb3eb937e23d7de60e62d14655. Tested source: dfb3e825e9d2ec391716e61b2272d9e6b4c7e1ee. Trees matched before these notes were added. All 44 local Windows checks passed. A separate process-stop test reused 128 verified frames and matched all 600 output frame hashes. A true power cut was not simulated.
+- The [Windows package build](https://github.com/SeanShaffer88/VideoToFrames/actions/runs/48723570176) passed. Hosted FFmpeg was unavailable; that runner tested launcher routing and a JSON error only. Local and Windows 11 guest checks exercised actual extraction.
+- The real Windows 11 x64 guest installed and uninstalled Setup, extracted 16 frames, and reused the verified result. The official PortableApps wizard upgraded a locally built 1.1.0 fixture in place, kept its Data marker and user-provided FFmpeg, and opened the new video/GIF picker from the installer. The moved portable folder extracted all eight GIF frames from a path with spaces. Both sources kept their original hashes.
+- Compare the embedded icon frames in the app, Setup, final .paf.exe, and installed root launcher. Icon metadata alone does not prove the file icon. The package build compared all four sizes; an independent Windows shell check compared the default large and small icons. An unrelated icon failed the check.
+- Setup SHA-256: 632DDDF4D4CDB4BE3BA130CFADFDB27CFEF20A9AFC6FAFD5008C266BFCAAFDDD. PAF SHA-256: 662B56E94F72DA5B49A06344CE7ADD3871B463CAD98ACA1D881E32341CAAA31A. FFmpeg is supplied separately.
