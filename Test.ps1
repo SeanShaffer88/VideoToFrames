@@ -1,8 +1,13 @@
 #requires -Version 5.1
+param([string]$FFmpegPath)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Drawing
-$ffmpeg='C:\FFmpeg\bin\ffmpeg.exe'
-if(-not(Test-Path -LiteralPath $ffmpeg)){ $ffmpeg=(Get-Command ffmpeg.exe -CommandType Application).Source }
+if ($FFmpegPath) {
+  $ffmpeg=(Get-Item -LiteralPath $FFmpegPath).FullName
+} else {
+  $ffmpeg='C:\FFmpeg\bin\ffmpeg.exe'
+  if(-not(Test-Path -LiteralPath $ffmpeg)){ $ffmpeg=(Get-Command ffmpeg.exe -CommandType Application).Source }
+}
 $ffprobe=Join-Path (Split-Path -Parent $ffmpeg) 'ffprobe.exe'
 $extractor=Join-Path $PSScriptRoot 'VideoToFrames.ps1'
 $fixture=Join-Path ([IO.Path]::GetTempPath()) ('VideoToFrames-test-'+[Guid]::NewGuid().ToString('N'))
@@ -215,6 +220,33 @@ try {
   Check ($batchResume.succeeded -eq 2 -and $batchResume.failed -eq 1 -and $batchResume.results[0].resume.status -eq 'completed' -and
     $batchResume.results[2].resume.status -eq 'completed' -and $batchResume.results[0].folder -in @($gifRetry.folder,$gifAgain.folder) -and
     $batchResume.results[2].folder -eq $b.folder) 'Batch resume verifies finished outputs and continues after individual failures'
+
+  # Exercise a relocatable app folder containing the same paired runtime.
+  $isolated=Join-Path $fixture 'app local runtime'
+  $media=Join-Path $isolated 'tools\ffmpeg'
+  [void][IO.Directory]::CreateDirectory($media)
+  Copy-Item -LiteralPath $extractor -Destination (Join-Path $isolated 'VideoToFrames.ps1')
+  Copy-Item -LiteralPath $ffmpeg -Destination (Join-Path $media 'ffmpeg.exe')
+  Copy-Item -LiteralPath $ffprobe -Destination (Join-Path $media 'ffprobe.exe')
+  Get-ChildItem -LiteralPath (Split-Path -Parent $ffmpeg) -File -Filter '*.dll' |
+    Where-Object {$_.Name -match '^(avcodec|avdevice|avfilter|avformat|avutil|postproc|swresample|swscale)-[0-9]+\.dll$'} |
+    Copy-Item -Destination $media
+  $source=Join-Path $fixture 'local-runtime.mkv'
+  Copy-Item -LiteralPath $clip -Destination $source
+  $localScript=Join-Path $isolated 'VideoToFrames.ps1'
+  function Invoke-LocalRuntime {
+    $json=& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $localScript -Video $source -Json -Resume
+    if($LASTEXITCODE -ne 0){throw "App-local runtime failed: $json"}
+    return ($json | ConvertFrom-Json)
+  }
+  $original=Invoke-LocalRuntime
+  Check ($original.ok -and $original.frames -eq 6) 'An app-local pair extracts all frames without a configured path'
+  $withoutChange=Invoke-LocalRuntime
+  Check ($withoutChange.resume.status -eq 'completed' -and $withoutChange.folder -eq $original.folder) 'Unchanged bundled components preserve resume'
+  $component=Join-Path $media 'avcodec-999999.dll'
+  [IO.File]::WriteAllText($component,'unused test component')
+  $afterChange=Invoke-LocalRuntime
+  Check ($afterChange.resume.status -eq 'new' -and $afterChange.folder -ne $original.folder -and (Test-Path -LiteralPath $original.folder)) 'A changed shared runtime never reuses or overwrites previous output'
 } finally {
   $resolved=(Resolve-Path -LiteralPath $fixture).ProviderPath
   if($resolved -eq $fixture -and (Split-Path -Leaf $resolved) -match '^VideoToFrames-test-[a-f0-9]{32}$' -and (Split-Path -Parent $resolved) -eq [IO.Path]::GetTempPath().TrimEnd('\')){
