@@ -9,12 +9,14 @@ param(
   [switch]$WarnLarge,
   [switch]$SkipLargeWarnings,
   [switch]$Preflight,
+  [switch]$Resume,
   [switch]$Help
 )
 $ErrorActionPreference='Stop'
 if($Help) {
   'Usage: .\VideoToFrames.ps1 [-Video <file> | -BatchList <videos.json>] [-Format png|jpg] [-FFmpegPath <ffmpeg.exe>] [-Json]'
   'Use -WarnLarge for warnings in a command. Use -Preflight to check a job without saving frames.'
+  'Use -Resume with -Video or -BatchList to reuse verified frames or a verified completed result.'
   'With no input arguments, select one or more videos. Use -SkipLargeWarnings to skip the picker warning.'
   exit 0
 }
@@ -59,7 +61,7 @@ function Get-ContactSheetLayout([long]$frameCount,[int]$frameWidth,[int]$frameHe
     width=$columns*$width+($columns-1)*$gap; height=$rows*$height+($rows-1)*$gap}
 }
 
-function New-ContactSheet([string]$directory,[string]$frameFormat,[long]$frameCount) {
+function New-ContactSheet([string]$directory,[string]$frameFormat,[long]$frameCount,[string]$sheetPath) {
   # Keep one decoded frame in memory. Bound the output even for long videos.
   Add-Type -AssemblyName System.Drawing
   $first=[Drawing.Image]::FromFile((Join-Path $directory ('frame_000000001.'+$frameFormat)))
@@ -92,7 +94,7 @@ function New-ContactSheet([string]$directory,[string]$frameFormat,[long]$frameCo
         } finally {$frame.Dispose()}
       }
     } finally {$graphics.Dispose()}
-    $sheet.Save((Join-Path $directory 'contact-sheet.png'),[Drawing.Imaging.ImageFormat]::Png)
+    $sheet.Save($sheetPath,[Drawing.Imaging.ImageFormat]::Png)
   } finally {$sheet.Dispose()}
 }
 function Get-VideoFile([string]$path) {
@@ -180,58 +182,257 @@ function Get-Preflight($file,[string]$ffprobe) {
   return [ordered]@{estimate=$estimate; warnings=$warnings}
 }
 
-function Invoke-Extraction($file,[string]$ffmpeg) {
+
+function Get-FrameName([long]$number,[string]$frameFormat) {
+  return ('frame_{0:D9}.{1}' -f $number,$frameFormat)
+}
+
+function Get-HexDigest([IO.Stream]$stream) {
+  $sha=[Security.Cryptography.SHA256]::Create()
+  try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','') }
+  finally { $sha.Dispose() }
+}
+
+function Test-PlainPath([string]$path,[bool]$directory=$false) {
+  try {
+    $attrs=[IO.File]::GetAttributes($path)
+    return (-not ($attrs -band [IO.FileAttributes]::ReparsePoint) -and
+      [bool]($attrs -band [IO.FileAttributes]::Directory) -eq $directory)
+  } catch { return $false }
+}
+
+function Get-CheckedHash([string]$path) {
+  if(-not (Test-PlainPath $path)){throw 'A required file is missing or is a link.'}
+  $stream=[IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+  try { return (Get-HexDigest $stream) } finally { $stream.Dispose() }
+}
+
+function Write-HiddenText([string]$path,[string]$value,[bool]$append=$false) {
+  $mode=if($append){[IO.FileMode]::Append}else{[IO.FileMode]::CreateNew}
+  $writer=[IO.File]::Open($path,$mode,[IO.FileAccess]::Write,[IO.FileShare]::Read)
+  try {
+    $data=[Text.UTF8Encoding]::new($false).GetBytes($value)
+    $writer.Write($data,0,$data.Length)
+    $writer.Flush($true)
+  } finally { $writer.Dispose() }
+  if(-not $append){[IO.File]::SetAttributes($path,[IO.FileAttributes]::Hidden)}
+}
+
+function Get-ResumeState([string]$directory,$identity,[bool]$finished=$false) {
+  if(-not (Test-PlainPath $directory $true)){return $null}
+  try {
+    $binding=Join-Path $directory '.VideoToFrames-source.json'
+    $journal=Join-Path $directory '.VideoToFrames-frames.sha256'
+    $sheetDigest=Join-Path $directory '.VideoToFrames-sheet.sha256'
+    $sheet=Join-Path $directory 'contact-sheet.png'
+    if(-not ((Test-PlainPath $binding) -and (Test-PlainPath $journal))){return $null}
+    if([IO.FileInfo]::new($binding).Length -gt 8192){return $null}
+    $old=[IO.File]::ReadAllText($binding) | ConvertFrom-Json
+    if($old.recipe -ne $identity.recipe -or $old.sourcePathSha256 -cne $identity.sourcePathSha256 -or $old.sourceSha256 -cne $identity.sourceSha256 -or
+      $old.format -ine $identity.format -or $old.ffmpegSha256 -cne $identity.ffmpegSha256){return $null}
+    [long]$count=0
+    $reader=[IO.BinaryReader]::new([IO.File]::OpenRead($journal))
+    try {
+      while($true) {
+        $record=$reader.ReadBytes(65)
+        if($record.Length -ne 65 -or $record[64] -ne 10){break}
+        $line=[Text.Encoding]::ASCII.GetString($record,0,64)
+        if($line -cnotmatch '^[0-9A-F]{64}$'){break}
+        $frame=Join-Path $directory (Get-FrameName ($count+1) $identity.format)
+        if(-not (Test-PlainPath $frame) -or (Get-CheckedHash $frame) -cne $line){break}
+        $count++
+      }
+    } finally { $reader.Dispose() }
+    # Do not overwrite or skip any image that cannot be verified.
+    [long]$found=0
+    foreach($frame in [IO.Directory]::EnumerateFiles($directory,'frame_*.'+$identity.format)){$found++}
+    if($found -ne $count){return $null}
+    $sheetHash=$null
+    if([IO.File]::Exists($sheet) -or [IO.Directory]::Exists($sheet)){
+      if(-not (Test-PlainPath $sheetDigest) -or [IO.FileInfo]::new($sheetDigest).Length -ne 64){return $null}
+      $sheetHash=[IO.File]::ReadAllText($sheetDigest)
+      if((Get-CheckedHash $sheet) -cne $sheetHash){return $null}
+    }
+    if($finished -and (-not $sheetHash -or $count -eq 0 -or [IO.FileInfo]::new($journal).Length -ne (65*$count))){
+      return $null
+    }
+    return @{count=$count; sheetHash=$sheetHash}
+  } catch {return $null}
+}
+
+function Open-StageLock([string]$directory) {
+  $path=Join-Path $directory '.VideoToFrames-lock'
+  if([IO.File]::Exists($path) -and -not (Test-PlainPath $path)){throw 'The checkpoint lock is a link.'}
+  return [IO.File]::Open($path,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+}
+
+function Save-FrameProgress([string]$scratch,[string]$ready,[string]$frameFormat,[long]$count) {
+  $moves=New-Object 'Collections.Generic.List[object]'
+  $lines=New-Object Text.StringBuilder
+  while($moves.Count -lt 128) {
+    $name=Get-FrameName ($count+$moves.Count+1) $frameFormat
+    $from=Join-Path $scratch $name
+    if(-not [IO.File]::Exists($from)){break}
+    [void]$lines.Append((Get-CheckedHash $from)).Append([char]10)
+    $moves.Add(@{from=$from; to=(Join-Path $ready $name)})
+  }
+  if($moves.Count -gt 0) {
+    # FFmpeg publishes complete frames in scratch. Flush their checksums first, then move them into the verified prefix.
+    Write-HiddenText (Join-Path $ready '.VideoToFrames-frames.sha256') $lines.ToString() $true
+    foreach($move in $moves){[IO.File]::Move($move.from,$move.to)}
+  }
+  return ($count+$moves.Count)
+}
+
+function New-ExtractionResult([string]$source,[string]$folder,[long]$count,[string]$status,[long]$reused) {
+  $result=[ordered]@{ok=$true; video=$source; folder=$folder; frames=$count; format=$Format; contactSheet=(Join-Path $folder 'contact-sheet.png')}
+  if($Resume){$result.resume=[ordered]@{status=$status; reusedFrames=$reused}}
+  return $result
+}
+
+function Invoke-Extraction($file,[string]$ffmpeg,[string]$ffmpegHash,[bool]$resumePartial) {
   $source=$file.FullName
-  $stage=$null
+  $stage=$null; $lease=$null; $sourceStream=$null; $scratch=$null; $ready=$null; $verified=$null
+  $reused=0L; $count=0L; $folder=$null
   try {
     $parent=$file.DirectoryName
     $stem=$file.BaseName+'_frames'
-    $stage=Join-Path $parent ('.VideoToFrames-partial-'+[Guid]::NewGuid().ToString('N'))
-    [void][IO.Directory]::CreateDirectory($stage)
-    $process=New-Object Diagnostics.Process
-    $p=$process.StartInfo
-    $p.FileName=$ffmpeg
-    $p.WorkingDirectory=$stage
-    $p.UseShellExecute=$false
-    $p.RedirectStandardError=$true
-    $p.CreateNoWindow=$true
-    $flags=if($Format -eq 'jpg'){'-q:v 2'}else{'-compression_level 3'}
-    # Windows filenames cannot contain a double quote. The output pattern is constant and relative to the private staging folder.
-    $p.Arguments='-hide_banner -nostdin -loglevel error -xerror -abort_on empty_output -n -protocol_whitelist file -i "'+$source+'" -map 0:V:0 -fps_mode passthrough '+$flags+' -start_number 1 frame_%09d.'+$Format
-    if(-not $Json){Write-Host "Extracting $($file.Name)."}
-    try {
-      [void]$process.Start()
-      $log=$process.StandardError.ReadToEnd()
-      $process.WaitForExit()
-      if($process.ExitCode -ne 0){throw ('FFmpeg could not extract the video. '+$log.Trim())}
-    } finally {$process.Dispose()}
-    [long]$count=0
-    foreach($frame in [IO.Directory]::EnumerateFiles($stage, 'frame_*.'+$Format)){ $count++ }
+    # Prevent edits and replacements between the source hash and FFmpeg's read.
+    $sourceStream=[IO.File]::Open($source,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    $pathStream=[IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes($source))
+    try { $pathHash=Get-HexDigest $pathStream } finally { $pathStream.Dispose() }
+    $identity=[ordered]@{recipe=1; sourcePathSha256=$pathHash; format=$Format; sourceSha256=(Get-HexDigest $sourceStream); ffmpegSha256=$ffmpegHash}
+    if($resumePartial) {
+      $candidates=Get-ChildItem -LiteralPath $parent -Directory -Force | Sort-Object @{Expression='LastWriteTimeUtc';Descending=$true},FullName
+      foreach($candidate in $candidates) {
+        if($candidate.Name -notmatch '^\.VideoToFrames-partial-[0-9a-f]{32}$' -or -not (Test-PlainPath $candidate.FullName $true)){continue}
+        $candidateReady=Join-Path $candidate.FullName 'ready'
+        if(-not [IO.File]::Exists((Join-Path $candidateReady '.VideoToFrames-source.json'))){continue}
+        try { $candidateLock=Open-StageLock $candidate.FullName } catch { continue }
+        $verified=Get-ResumeState $candidateReady $identity
+        if($verified -and $verified.count -gt 0){
+          $stage=$candidate.FullName; $ready=$candidateReady; $lease=$candidateLock
+          $count=$reused=$verified.count
+          # A power loss can leave a journal entry for an image that was not moved. Drop only the uncommitted tail.
+          $progress=[IO.File]::OpenWrite((Join-Path $ready '.VideoToFrames-frames.sha256'))
+          try { $progress.SetLength(65*$count); $progress.Flush($true) } finally {$progress.Dispose()}
+          break
+        }
+        $candidateLock.Dispose()
+      }
+      if(-not $stage -and $Resume) {
+        $pattern='^'+[regex]::Escape($stem)+'(?:-[0-9]+)?$'
+        foreach($candidate in $candidates) {
+          if($candidate.Name -notmatch $pattern){continue}
+          $verified=Get-ResumeState $candidate.FullName $identity $true
+          if($verified) {
+            if(-not $Json){Write-Host "Already saved and verified: $($file.Name)."}
+            return (New-ExtractionResult $source $candidate.FullName $verified.count 'completed' $verified.count)
+          }
+        }
+      }
+    }
+    if(-not $stage) {
+      $stage=Join-Path $parent ('.VideoToFrames-partial-'+[Guid]::NewGuid().ToString('N'))
+      $ready=Join-Path $stage 'ready'
+      [void][IO.Directory]::CreateDirectory($ready)
+      $lease=Open-StageLock $stage
+      Write-HiddenText (Join-Path $ready '.VideoToFrames-source.json') ($identity | ConvertTo-Json -Compress)
+      Write-HiddenText (Join-Path $ready '.VideoToFrames-frames.sha256') ''
+    }
+    # Each process writes to its own scratch folder. An old FFmpeg process cannot write into a resumed run.
+    $scratch=Join-Path $stage ('attempt-'+[Guid]::NewGuid().ToString('N'))
+    [void][IO.Directory]::CreateDirectory($scratch)
+    if(-not $Json){
+      if($reused){Write-Host "Resuming $($file.Name) after $reused verified frames."}
+      else {Write-Host "Extracting $($file.Name)."}
+    }
+    if(-not $verified.sheetHash -or -not $reused){
+      $process=New-Object Diagnostics.Process
+      $p=$process.StartInfo
+      $p.FileName=$ffmpeg
+      $p.WorkingDirectory=$scratch
+      $p.UseShellExecute=$false
+      $p.RedirectStandardError=$true
+      $p.CreateNoWindow=$true
+      $flags=if($Format -eq 'jpg'){'-q:v 2'}else{'-compression_level 3'}
+      # Decode from the start. Frame numbers (not time offsets) keep variable-rate video and GIF frames in order.
+      $skip=if($count){' -vf "select=gte(n\,'+$count+')"'}else{''}
+      $inputOptions=if($count){' -reinit_filter 0'}else{''}
+      $requireFrames=if($count){''}else{' -abort_on empty_output'}
+      $p.Arguments='-hide_banner -nostdin -loglevel error -xerror'+$requireFrames+' -n -protocol_whitelist file'+$inputOptions+' -i "'+$source+'" -map 0:V:0'+$skip+' -fps_mode passthrough '+$flags+' -atomic_writing 1 -start_number '+($count+1)+' frame_%09d.'+$Format
+      try {
+        [void]$process.Start()
+        $log=$process.StandardError.ReadToEndAsync()
+        do {
+          $finished=$process.WaitForExit(150)
+          do {
+            $before=$count
+            $count=Save-FrameProgress $scratch $ready $Format $count
+          } while(($count-$before) -eq 128)
+        } while(-not $finished)
+        if($process.ExitCode -ne 0){throw ('FFmpeg could not extract the video. '+$log.Result.Trim())}
+      } finally {
+        try { if(-not $process.HasExited){$process.Kill();$process.WaitForExit()} } catch [InvalidOperationException] {}
+        $process.Dispose()
+      }
+    }
     if($count -eq 0){throw 'No video frames were found.'}
-    if(-not $Json){Write-Host 'Making the contact sheet.'}
-    try { New-ContactSheet $stage $Format $count }
-    catch { throw "The frames were extracted, but the contact sheet could not be saved. $($_.Exception.Message)" }
+    $sheet=Join-Path $ready 'contact-sheet.png'
+    if(-not $verified.sheetHash -or -not $reused) {
+      if(-not $Json){Write-Host 'Making the contact sheet.'}
+      try {
+        $temporarySheet=Join-Path $scratch 'contact-sheet.png'
+        $sheetDigest=Join-Path $ready '.VideoToFrames-sheet.sha256'
+        New-ContactSheet $ready $Format $count $temporarySheet
+        if([IO.File]::Exists($sheetDigest)){
+          # A previous process wrote the checksum but did not publish the sheet.
+          if(-not (Test-PlainPath $sheetDigest) -or [IO.File]::Exists($sheet)){throw 'The saved contact sheet is not verified.'}
+          [IO.File]::Delete($sheetDigest)
+        }
+        Write-HiddenText $sheetDigest (Get-CheckedHash $temporarySheet)
+        [IO.File]::Move($temporarySheet,$sheet)
+      } catch { throw "The frames were extracted, but the contact sheet could not be saved. $($_.Exception.Message)" }
+    }
     $suffix=1
     while($true) {
       $name=if($suffix -eq 1){$stem}else{"$stem-$suffix"}
-      $folder=Join-Path $parent $name
-      if(-not ([IO.Directory]::Exists($folder) -or [IO.File]::Exists($folder))) {
-        try { [IO.Directory]::Move($stage,$folder); $stage=$null; break }
+      $candidate=Join-Path $parent $name
+      if(-not ([IO.Directory]::Exists($candidate) -or [IO.File]::Exists($candidate))) {
+        try { [IO.Directory]::Move($ready,$candidate); $folder=$candidate; break }
         catch [IO.IOException] {
-          if(-not ([IO.Directory]::Exists($folder) -or [IO.File]::Exists($folder))){throw}
+          if(-not ([IO.Directory]::Exists($candidate) -or [IO.File]::Exists($candidate))){throw}
         }
       }
       $suffix++
     }
-    return [ordered]@{ok=$true; video=$source; folder=$folder; frames=$count; format=$Format; contactSheet=(Join-Path $folder 'contact-sheet.png')}
+    $status=if($reused){'continued'}else{'new'}
+    return (New-ExtractionResult $source $folder $count $status $reused)
   } catch {
-    if($stage -and [IO.Directory]::Exists($stage)) {
-      try { [IO.Directory]::Delete($stage,$false); $stage=$null } catch { }
+    $message=$_.Exception.Message
+    if($stage -and $count -eq 0 -and $ready -and [IO.Directory]::Exists($ready) -and -not @(Get-ChildItem -LiteralPath $ready -Force -Filter 'frame_*').Count) {
+      # Empty failures keep their existing contract. Only remove our own, known metadata files.
+      foreach($name in @('.VideoToFrames-source.json','.VideoToFrames-frames.sha256')){
+        try { [IO.File]::Delete((Join-Path $ready $name)) } catch {}
+      }
+      try { [IO.Directory]::Delete($ready,$false) } catch {}
     }
-    return [ordered]@{ok=$false; video=$source; error=$_.Exception.Message; partialFolder=$stage}
+    $partial=if($stage -and [IO.Directory]::Exists($ready)){$stage}else{$null}
+    $result=[ordered]@{ok=$false; video=$source; error=$message; partialFolder=$partial}
+    if($Resume){$result.resume=[ordered]@{status='failed'; reusedFrames=$reused}}
+    return $result
+  } finally {
+    if($sourceStream){$sourceStream.Dispose()}
+    if($lease){$lease.Dispose()}
+    if($scratch){try { [IO.Directory]::Delete($scratch,$false) } catch {}}
+    if($stage -and ($folder -or -not [IO.Directory]::Exists($ready))){
+      try { [IO.File]::Delete((Join-Path $stage '.VideoToFrames-lock')); [IO.Directory]::Delete($stage,$false) } catch {}
+    }
   }
 }
 
+
+$ffmpegLease=$null
 try {
   $batch=$PSBoundParameters.ContainsKey('BatchList')
   $picker=-not $PSBoundParameters.ContainsKey('Video') -and -not $batch -and -not ($Json -or $Preflight -or $WarnLarge)
@@ -253,8 +454,8 @@ try {
     Add-Type -AssemblyName System.Windows.Forms
     $dialog=New-Object System.Windows.Forms.OpenFileDialog
     try {
-      $dialog.Title='VideoToFrames: Choose one or more videos'
-      $dialog.Filter='Video files|*.mp4;*.mov;*.mkv;*.avi;*.webm;*.m4v;*.wmv;*.mpg;*.mpeg;*.m2ts;*.mts;*.ts|All files|*.*'
+      $dialog.Title='VideoToFrames: Choose videos or GIFs'
+      $dialog.Filter='Videos and GIFs|*.mp4;*.mov;*.mkv;*.avi;*.webm;*.m4v;*.wmv;*.mpg;*.mpeg;*.m2ts;*.mts;*.ts;*.gif|All files|*.*'
       $dialog.Multiselect=$true
       if($dialog.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK){exit 0}
       $inputs=$dialog.FileNames
@@ -268,6 +469,7 @@ try {
     $inputs=@($Video)
   }
   if($WarnLarge -and $SkipLargeWarnings){throw 'Use -WarnLarge or -SkipLargeWarnings, not both.'}
+  if($Preflight -and $Resume){throw 'Use -Preflight to check inputs or -Resume to extract frames, not both.'}
   $check=$WarnLarge -or $Preflight -or ($picker -and -not $SkipLargeWarnings)
   $ffmpeg=Find-FFmpeg
   $ffprobe=if($check){Find-FFprobe $ffmpeg}
@@ -302,11 +504,16 @@ try {
     }
   }
 
+  $ffmpegHash=$null
+  if(-not $Preflight -and @($jobs | Where-Object {$_.file}).Count){
+    $ffmpegLease=[IO.File]::Open($ffmpeg,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    $ffmpegHash=Get-HexDigest $ffmpegLease
+  }
   $results=New-Object 'Collections.Generic.List[object]'
   foreach($job in $jobs) {
     if($job.result){$result=$job.result}
     elseif($Preflight){$result=[ordered]@{ok=$true; video=$job.file.FullName}}
-    else {$result=Invoke-Extraction $job.file $ffmpeg}
+    else {$result=Invoke-Extraction $job.file $ffmpeg $ffmpegHash ($Resume -or $picker)}
     if($WarnLarge -or $Preflight) {
       $result.estimate=$job.plan.estimate
       $result.warnings=@($job.plan.warnings | Where-Object {$null -ne $_})
@@ -328,4 +535,6 @@ try {
   $result=[ordered]@{ok=$false; video=$null; error=$_.Exception.Message; partialFolder=$null}
   if($Json){$result | ConvertTo-Json -Compress}else{Write-Result $result}
   exit 1
+} finally {
+  if($ffmpegLease){$ffmpegLease.Dispose()}
 }
