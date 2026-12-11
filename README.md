@@ -1,6 +1,6 @@
 # VideoToFrames
 
-Extract every frame from a video as a numbered PNG or JPG on Windows. A separate `contact-sheet.png` shows all frames in one grid. The original video stays untouched, and the app works locally.
+Extract every frame from a video or an animated GIF as a numbered PNG or JPG on Windows. A separate `contact-sheet.png` shows all frames in one grid. VideoToFrames works locally and does not change the original file.
 
 **On this page:** [Start here](#start-here) · [Guide](#help-and-reference) · [Changelog](CHANGELOG.md)
 
@@ -15,6 +15,8 @@ Extract every frame from a video as a numbered PNG or JPG on Windows. A separate
 For `holiday.mp4`, the first image is `holiday_frames\frame_000000001.png`. Open `holiday_frames\contact-sheet.png` to see all frames from left to right, then top to bottom. Thumbnails get smaller for long videos; the full-size frames do not change. A rerun makes `holiday_frames-2` rather than overwriting earlier images. PNGs can take a lot of space; use JPG for smaller files.
 
 Each video gets its own folder, even if two videos share a name. If one video fails, the others still run. The picker shows one warning if extraction can take a long time or make a large contact sheet. Select **OK** to continue or **Cancel** to save nothing. To open the picker without warnings, run `powershell.exe -NoProfile -STA -File .\VideoToFrames.ps1 -SkipLargeWarnings`.
+
+If the app or PC stops during extraction, choose the same files again. The picker reuses saved frames only after it checks them. It makes a new folder for a finished file if you select it again. An animated GIF gives one pass through the animation, even if the GIF is set to loop.
 
 ## Help and reference
 
@@ -33,10 +35,13 @@ To use a batch, save an ordered list of paths in a UTF-8 JSON file, for example 
 
 ```powershell
 powershell.exe -NoProfile -File .\VideoToFrames.ps1 -BatchList .\videos.json -Format jpg -Json
+powershell.exe -NoProfile -File .\VideoToFrames.ps1 -BatchList .\videos.json -Format jpg -Resume -Json
 powershell.exe -NoProfile -File .\VideoToFrames.ps1 -BatchList .\videos.json -Preflight -Json
 ```
 
 Batch JSON includes `ok`, `total`, `succeeded`, `failed`, and a `results` array in input order. An item has the same fields as a single-video result. Exit code 1 means at least one input failed or the list could not be read.
+
+Add `-Resume` to the same `-Video` or `-BatchList` command to continue a job. This also reuses a finished result if all its images still pass the checks. If the input, image format, FFmpeg executable, or saved result changed, the app starts fresh. It does not overwrite earlier work. JSON includes `resume.status` (`continued`, `completed`, `new`, or `failed`) and `resume.reusedFrames` for each extraction attempt. In an incomplete job's `partialFolder`, the `ready` folder holds checked frames. Leave the hidden check files in place if you want to resume.
 
 Commands run without warnings by default. Add `-WarnLarge` for optional notices without a prompt. Use `-Preflight` to see the estimates without saving any files. Both switches add `estimate` and `warnings` to each JSON result. A preflight success means the input file is accessible, not that it will extract. Video estimates use `ffprobe.exe` beside FFmpeg or on PATH; if it cannot read the details, the estimates are unknown. The contact sheet dimensions are estimates, not a PNG file size or a promise of how long the job will take.
 

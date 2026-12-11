@@ -23,6 +23,27 @@ function Run-Json([int]$expected,[string[]]$switches){
 function Write-Batch([string]$path,[string[]]$videos){
   [IO.File]::WriteAllText($path,(ConvertTo-Json -InputObject $videos),(New-Object Text.UTF8Encoding $false))
 }
+function New-InterruptedState($complete,[int]$keep,[switch]$Move){
+  $stage=Join-Path $fixture ('.VideoToFrames-partial-'+[Guid]::NewGuid().ToString('N'))
+  $ready=Join-Path $stage 'ready'
+  [void][IO.Directory]::CreateDirectory($stage)
+  if($Move){[IO.Directory]::Move($complete.folder,$ready)}
+  else {Copy-Item -LiteralPath $complete.folder -Destination $ready -Recurse -Force}
+  foreach($i in (($keep+1)..$complete.frames)){
+    if($i -gt $keep){[IO.File]::Delete((Join-Path $ready ('frame_{0:D9}.{1}' -f $i,$complete.format)))}
+  }
+  # Leave a recorded but unmoved frame plus a cut-off journal record, as a power loss can do.
+  $journal=Join-Path $ready '.VideoToFrames-frames.sha256'
+  $stream=[IO.File]::OpenWrite($journal)
+  try {
+    $stream.SetLength(($keep+1)*65)
+    $stream.Position=$stream.Length
+    $stream.WriteByte(65)
+  } finally {$stream.Dispose()}
+  [IO.File]::Delete((Join-Path $ready '.VideoToFrames-sheet.sha256'))
+  [IO.File]::Delete((Join-Path $ready 'contact-sheet.png'))
+  return $ready
+}
 
 function Check-ContactSheet($result,[int]$columns,[int]$rows,[int]$cellWidth,[int]$cellHeight){
   Check ($result.contactSheet -eq (Join-Path $result.folder 'contact-sheet.png')) 'JSON names the contact sheet'
@@ -133,6 +154,67 @@ try {
   Check (-not (Test-Path -LiteralPath (Join-Path $fixture 'large sheet_frames')) -and
     -not (Test-Path -LiteralPath (Join-Path $fixture 'long job_frames')) -and
     -not (Get-ChildItem -LiteralPath $fixture -Directory -Filter '.VideoToFrames-partial-*' -Force)) 'Preflight creates no output or staging folders'
+
+  $interrupted=New-InterruptedState $a 3
+  $retry=Run-Json 0 @('-Resume','-Video',$clip)
+  Check ($retry.resume.status -eq 'continued' -and $retry.resume.reusedFrames -eq 3 -and -not (Test-Path -LiteralPath $interrupted)) 'Resume reuses only the verified prefix after a partial journal write'
+  $expectedHashes=@(Get-ChildItem -LiteralPath $a.folder -Filter 'frame_*.png' -File | Sort-Object Name | Get-FileHash | ForEach-Object Hash)
+  $resumedHashes=@(Get-ChildItem -LiteralPath $retry.folder -Filter 'frame_*.png' -File | Sort-Object Name | Get-FileHash | ForEach-Object Hash)
+  Check ($retry.frames -eq 6 -and ($resumedHashes -join ',') -eq ($expectedHashes -join ',') -and
+    (Get-FileHash -LiteralPath $retry.contactSheet).Hash -eq $sheetHash) 'Resumed variable-rate frames and contact sheet match a fresh extraction'
+
+  $gif=Join-Path $fixture 'looping animation.gif'
+  & $ffmpeg -nostdin -loglevel error -y -i $clip -fps_mode passthrough -loop 0 $gif
+  if($LASTEXITCODE -ne 0){throw 'GIF fixture generation failed'}
+  $gifFresh=Extract $gif jpg
+  Check ($gifFresh.frames -eq 6) 'An animated GIF saves one pass through the loop'
+  $null=New-InterruptedState $gifFresh 4 -Move
+  $gifRetry=Run-Json 0 @('-Resume','-Video',$gif,'-Format','jpg')
+  $gifAgain=Extract $gif jpg
+  $gifHashes=@(Get-ChildItem -LiteralPath $gifRetry.folder -Filter 'frame_*.jpg' -File | Sort-Object Name | Get-FileHash | ForEach-Object Hash)
+  $gifFreshHashes=@(Get-ChildItem -LiteralPath $gifAgain.folder -Filter 'frame_*.jpg' -File | Sort-Object Name | Get-FileHash | ForEach-Object Hash)
+  Check ($gifRetry.resume.status -eq 'continued' -and $gifRetry.resume.reusedFrames -eq 4 -and $gifRetry.frames -eq 6 -and
+    ($gifHashes -join ',') -eq ($gifFreshHashes -join ',')) 'A resumed GIF produces the same JPEGs in the same order'
+
+  $tamper=Join-Path $fixture 'tampered-input.mkv'
+  Copy-Item -LiteralPath $clip -Destination $tamper
+  $tamperOriginal=Extract $tamper
+  $tamperStage=New-InterruptedState $tamperOriginal 2 -Move
+  $tamperedFrame=Join-Path $tamperStage 'frame_000000001.png'
+  [IO.File]::WriteAllText($tamperedFrame,'changed')
+  $tamperRetry=Run-Json 0 @('-Resume','-Video',$tamper)
+  Check ($tamperRetry.resume.status -eq 'new' -and $tamperRetry.resume.reusedFrames -eq 0 -and
+    [IO.File]::ReadAllText($tamperedFrame) -eq 'changed') 'A changed checkpoint frame is not reused or overwritten'
+  $tamperOld=New-InterruptedState $tamperRetry 2 -Move
+  Copy-Item -LiteralPath $odd -Destination $tamper -Force
+  $differentSource=Run-Json 0 @('-Resume','-Video',$tamper)
+  Check ($differentSource.resume.status -eq 'new' -and $differentSource.frames -eq 5 -and
+    (Test-Path -LiteralPath $tamperOld)) 'A changed video starts fresh and leaves its old checkpoint alone'
+  $differentSettings=Run-Json 0 @('-Resume','-Video',$tamper,'-Format','jpg')
+  Check ($differentSettings.resume.status -eq 'new' -and $differentSettings.format -eq 'jpg') 'A different image format cannot reuse earlier frames'
+  [IO.File]::WriteAllText($differentSource.contactSheet,'changed sheet')
+  $sheetRetry=Run-Json 0 @('-Resume','-Video',$tamper)
+  Check ($sheetRetry.resume.status -eq 'new' -and $sheetRetry.folder -ne $differentSource.folder -and
+    [IO.File]::ReadAllText($differentSource.contactSheet) -eq 'changed sheet') 'A changed completed sheet is not reused or overwritten'
+
+  $toolInput=Join-Path $fixture 'changed-tool.mkv'
+  Copy-Item -LiteralPath $clip -Destination $toolInput
+  $toolOriginal=Extract $toolInput
+  $toolStage=New-InterruptedState $toolOriginal 2 -Move
+  $manifest=Join-Path $toolStage '.VideoToFrames-source.json'
+  $identity=[IO.File]::ReadAllText($manifest) | ConvertFrom-Json
+  $identity.ffmpegSha256='0'*64
+  [IO.File]::Delete($manifest)
+  [IO.File]::WriteAllText($manifest,($identity | ConvertTo-Json -Compress))
+  $toolRetry=Run-Json 0 @('-Resume','-Video',$toolInput)
+  Check ($toolRetry.resume.status -eq 'new' -and $toolRetry.resume.reusedFrames -eq 0 -and
+    (Test-Path -LiteralPath $toolStage)) 'A different FFmpeg identity cannot reuse the checkpoint'
+
+  Write-Batch $batchList @($gif,$bad,$clip)
+  $batchResume=Run-Json 1 @('-BatchList',$batchList,'-Resume','-Format','jpg')
+  Check ($batchResume.succeeded -eq 2 -and $batchResume.failed -eq 1 -and $batchResume.results[0].resume.status -eq 'completed' -and
+    $batchResume.results[2].resume.status -eq 'completed' -and $batchResume.results[0].folder -in @($gifRetry.folder,$gifAgain.folder) -and
+    $batchResume.results[2].folder -eq $b.folder) 'Batch resume verifies finished outputs and continues after individual failures'
 } finally {
   $resolved=(Resolve-Path -LiteralPath $fixture).ProviderPath
   if($resolved -eq $fixture -and (Split-Path -Leaf $resolved) -match '^VideoToFrames-test-[a-f0-9]{32}$' -and (Split-Path -Parent $resolved) -eq [IO.Path]::GetTempPath().TrimEnd('\')){
