@@ -6,9 +6,9 @@
     "tools-manifest.json": "3f3fad757bdd2995224bb324ded4c29323dbd961297c84f09d0d28fae6c0df81"
   },
   "setup": {
-    "name": "CrimsonInstall-v0.16.0-x64-Setup.exe",
-    "url": "https://github.com/SeanShaffer88/CrimsonInstall/releases/download/v0.16.0/CrimsonInstall-v0.16.0-x64-Setup.exe",
-    "sha256": "c9949db9455125a2ff35506c756a14128ed401be263f9dad024365192d39da4e"
+    "name": "CrimsonInstall-v0.16.1-x64-Setup.exe",
+    "url": "https://github.com/SeanShaffer88/CrimsonInstall/releases/download/v0.16.1/CrimsonInstall-v0.16.1-x64-Setup.exe",
+    "sha256": "e6537f9f57f72310662a7bf40010fdac55ce843d78f0e0364f44f61f6cceb2ff"
   },
   "paf": {
     "name": "PortableApps.comInstaller_3.9.26.paf.exe",
