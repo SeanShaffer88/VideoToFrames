@@ -207,9 +207,11 @@ foreach ($name in $payloadFiles) {
     }
 }
 if ((Hash $rootExe) -ne (Hash $portableLauncher)) { throw 'PAF root launcher differs from the built launcher.' }
-foreach ($binary in @($setup, $rootExe, (Join-Path $setupTree 'VideoToFrames.exe'))) {
+foreach ($binary in @($setup, $paf, $rootExe, (Join-Path $setupTree 'VideoToFrames.exe'))) {
     $versionInfo = [Diagnostics.FileVersionInfo]::GetVersionInfo($binary)
-    if ($versionInfo.FileVersion -cne "$Version.0") { throw "Packaged executable has the wrong file version: $binary" }
+    # CrimsonInstall's display string uses three parts. Compare the fixed PE version.
+    $fixed = '{0}.{1}.{2}.{3}' -f $versionInfo.FileMajorPart, $versionInfo.FileMinorPart, $versionInfo.FileBuildPart, $versionInfo.FilePrivatePart
+    if ($fixed -cne "$Version.0") { throw "Packaged executable has the wrong file version ($fixed): $binary" }
 }
 if ((Hash (Join-Path $setupTree 'CrimsonInstall-LICENSE.txt')) -ne (Hash (Join-Path $PSScriptRoot 'CrimsonInstall-LICENSE.txt')) -or
     (Hash (Join-Path $pafVerified 'Other/Source/PortableApps.comInstaller-LICENSE.txt')) -ne (Hash $officialLicense) -or
