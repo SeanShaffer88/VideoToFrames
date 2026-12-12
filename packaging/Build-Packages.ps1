@@ -50,8 +50,12 @@ $builder = Join-Path $work 'installer-tool'
 & $SevenZip x '-y' "-o$builder" $pafToolArtifact | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Cannot extract the official PortableApps.com build tool.' }
 
-# Build the normal EXE and its original multi-size ICO from the same checkout.
-& "$env:WINDIR/System32/WindowsPowerShell/v1.0/powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $repo 'Build-Launcher.ps1')
+$pafTree = Join-Path $work 'VideoToFramesPortable'
+$info = Join-Path $pafTree 'App/AppInfo'
+
+# Render the EXE and PortableApps icons from the same art, without asking
+# legacy GDI+ to decode or resize a PNG-backed icon.
+& "$env:WINDIR/System32/WindowsPowerShell/v1.0/powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $repo 'Build-Launcher.ps1') -PortableIconsDirectory $info
 if ($LASTEXITCODE -ne 0) { throw 'VideoToFrames launcher build failed.' }
 $exe = Join-Path $repo 'dist/VideoToFrames.exe'
 $ico = Join-Path $repo 'dist/VideoToFrames.ico'
@@ -73,9 +77,27 @@ function Invoke-Crimson([string[]]$Arguments, [string]$Label) {
     $stderr = Join-Path $work ($Label + '.stderr')
     if (@($Arguments | Where-Object { $_ -match '[\x00-\x1f"]' }).Count -gt 0) { throw 'Invalid CrimsonInstall argument.' }
     $quoted = ($Arguments | ForEach-Object { '"' + $_ + '"' }) -join ' '
-    $proc = Start-Process -FilePath $stub -ArgumentList $quoted -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
-    if (-not $proc.WaitForExit(120000)) { $proc.Kill(); throw "CrimsonInstall timed out: $Label" }
-    if ($proc.ExitCode -ne 0) { throw "CrimsonInstall $Label failed ($($proc.ExitCode)): $(Get-Content -LiteralPath $stdout, $stderr -Raw)" }
+    $start = New-Object System.Diagnostics.ProcessStartInfo
+    $start.FileName = $stub
+    $start.Arguments = $quoted
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $start.StandardErrorEncoding = [Text.Encoding]::UTF8
+    $proc = [Diagnostics.Process]::Start($start)
+    try {
+        $outText = $proc.StandardOutput.ReadToEndAsync()
+        $errText = $proc.StandardError.ReadToEndAsync()
+        if (-not $proc.WaitForExit(120000)) { $proc.Kill(); throw "CrimsonInstall timed out: $Label" }
+        $encoding = New-Object Text.UTF8Encoding $false
+        [IO.File]::WriteAllText($stdout, $outText.GetAwaiter().GetResult(), $encoding)
+        [IO.File]::WriteAllText($stderr, $errText.GetAwaiter().GetResult(), $encoding)
+        if ($proc.ExitCode -ne 0) { throw "CrimsonInstall $Label failed ($($proc.ExitCode)): $(Get-Content -LiteralPath $stdout, $stderr -Raw)" }
+    } finally {
+        $proc.Dispose()
+    }
     return (Get-Content -LiteralPath $stdout -Raw | ConvertFrom-Json)
 }
 $pack = Invoke-Crimson @('pack','--manifest',$manifest,'--payload',$payload,'--stub',$stub,'--out',$setup,'--json') 'setup-build'
@@ -91,9 +113,7 @@ $null = Invoke-Crimson @('extract',$setup,'--to',$setupTree,'--json') 'setup-ext
 
 # The actual extraction interface remains in the nested App directory. Only the
 # branded root launcher and settings that must survive upgrades belong outside it.
-$pafTree = Join-Path $work 'VideoToFramesPortable'
 $pafPayload = Join-Path $pafTree 'App/VideoToFrames'
-$info = Join-Path $pafTree 'App/AppInfo'
 $source = Join-Path $pafTree 'Other/Source'
 foreach ($dir in @($pafPayload,$info,$source,(Join-Path $pafTree 'Data'))) { [void][IO.Directory]::CreateDirectory($dir) }
 foreach ($name in $payloadFiles) { Copy-Item -LiteralPath (Join-Path $payload $name) -Destination $pafPayload }
@@ -111,19 +131,6 @@ if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'The Windows
 $portableLauncher = Join-Path $pafTree 'VideoToFramesPortable.exe'
 & $compiler /nologo /target:winexe /platform:anycpu /reference:System.Windows.Forms.dll "/win32icon:$ico" "/out:$portableLauncher" (Join-Path $PSScriptRoot 'PortableLauncher.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Portable launcher build failed.' }
-
-Add-Type -AssemblyName System.Drawing
-$original = New-Object Drawing.Icon $ico
-try {
-    foreach ($size in @(16, 32, 128)) {
-        $scaled = New-Object Drawing.Icon $original,$size,$size
-        try {
-            $bitmap = $scaled.ToBitmap()
-            try { $bitmap.Save((Join-Path $info "appicon_$size.png"), [Drawing.Imaging.ImageFormat]::Png) }
-            finally { $bitmap.Dispose() }
-        } finally { $scaled.Dispose() }
-    }
-} finally { $original.Dispose() }
 
 @"
 [Format]

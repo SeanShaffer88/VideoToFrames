@@ -24,3 +24,10 @@ Run `Test.ps1` with FFmpeg and FFprobe. On Windows 11, select the long-job and l
 - The real Windows 11 x64 guest installed and uninstalled Setup, extracted 16 frames, and reused the verified result. The official PortableApps wizard upgraded a locally built 1.1.0 fixture in place, kept its Data marker and user-provided FFmpeg, and opened the new video/GIF picker from the installer. The moved portable folder extracted all eight GIF frames from a path with spaces. Both sources kept their original hashes.
 - Compare the embedded icon frames in the app, Setup, final .paf.exe, and installed root launcher. Icon metadata alone does not prove the file icon. The package build compared all four sizes; an independent Windows shell check compared the default large and small icons. An unrelated icon failed the check.
 - Setup SHA-256: 632DDDF4D4CDB4BE3BA130CFADFDB27CFEF20A9AFC6FAFD5008C266BFCAAFDDD. PAF SHA-256: 662B56E94F72DA5B49A06344CE7ADD3871B463CAD98ACA1D881E32341CAAA31A. FFmpeg is supplied separately.
+
+### Release build with CrimsonInstall 0.16.0
+
+- The selected Setup is pinned by SHA-256. The earlier proof above used 0.15.0 and is not evidence for Setup bytes in this release.
+- PowerShell 5.1 can return an empty exit code for a short-lived installer tool started with `Start-Process` and redirected output. Start the tool directly with a retained process handle and drain both streams before reading the exit code.
+- Render PortableApps preview PNGs from the original art. Legacy GDI+ can fail when converting a PNG-backed ICO entry to a bitmap. The EXE icon retains all four original sizes. Verify the final PortableApps installer and its root launcher against that source icon.
+- The rebuilt Setup passed a per-user install, all 11 installer verification checks, extraction and resume of eight test frames, and removal without deleting the source or its images. The extracted PortableApps launcher used FFmpeg from its own `Data` folder and left the test video unchanged. The extraction suite passed all 47 checks.

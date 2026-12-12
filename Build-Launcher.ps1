@@ -1,4 +1,5 @@
 #requires -Version 5.1
+param([string]$PortableIconsDirectory)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 $compiler = @('Framework64','Framework') | ForEach-Object {
@@ -11,7 +12,12 @@ $icon = Join-Path $out 'VideoToFrames.ico'
 
 # Indigo tile, film perforations, and two offset cyan frames.
 $sizes = @(16, 32, 48, 256)
-$images = foreach ($size in $sizes) {
+$renderSizes = $sizes
+if ($PortableIconsDirectory) {
+  [void][IO.Directory]::CreateDirectory($PortableIconsDirectory)
+  $renderSizes += 128
+}
+$images = foreach ($size in $renderSizes) {
   $bmp = New-Object Drawing.Bitmap $size,$size
   $g = [Drawing.Graphics]::FromImage($bmp)
   $stream = New-Object IO.MemoryStream
@@ -32,8 +38,13 @@ $images = foreach ($size in $sizes) {
     $g.FillRectangle($dark,26,27,27,23)
     $g.FillRectangle($mint,28,29,22,18)
     $g.FillRectangle($dark,31,32,16,12)
-    $bmp.Save($stream,[Drawing.Imaging.ImageFormat]::Png)
-    ,($stream.ToArray())
+    if ($PortableIconsDirectory -and $size -in @(16, 32, 128)) {
+      $bmp.Save((Join-Path $PortableIconsDirectory "appicon_$size.png"), [Drawing.Imaging.ImageFormat]::Png)
+    }
+    if ($size -in $sizes) {
+      $bmp.Save($stream,[Drawing.Imaging.ImageFormat]::Png)
+      ,($stream.ToArray())
+    }
   } finally {
     $mint.Dispose(); $cyan.Dispose(); $dark.Dispose(); $stream.Dispose(); $g.Dispose(); $bmp.Dispose()
   }
