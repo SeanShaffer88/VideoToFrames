@@ -66,7 +66,7 @@ jobs:
         shell: pwsh
         run: |
           $ffmpeg = $env:VTF_TEST_FFMPEG
-          $ffmpegDirectory = if ($ffmpeg) { Split-Path -Parent $ffmpeg.Source }
+          $ffmpegDirectory = if ($ffmpeg) { Split-Path -Parent $ffmpeg }
           $argsForTest = @{ PortableRoot = 'dist/packages/work/verified package with spaces' }
           if ($ffmpegDirectory -and (Test-Path -LiteralPath (Join-Path $ffmpegDirectory 'ffprobe.exe'))) {
             $argsForTest.FFmpegDirectory = $ffmpegDirectory
