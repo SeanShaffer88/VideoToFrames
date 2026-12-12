@@ -1,5 +1,12 @@
 # Developer notes
 
+## Windows GUI and timestamped sheets (PR #7)
+
+- The GUI uses Windows PowerShell with no console window. Exact pre-count runs FFmpeg with the same stream selection and frame sampling as extraction, but writes no images. Skipping the count leaves the total unknown until saving ends. Frame progress counts completed images and goes to standard error so JSON on standard output stays intact.
+- Collect selected-frame times during the extraction pass. Put the timestamp filter before the resume filter so retained images and newly saved images get the correct labels. Bind sampling and labels to the resume manifest. In the local comparison, all PNG and contact-sheet hashes matched the two-pass version.
+- Recycle only when requested and only after saving or verifying a completed job. Recheck the source hash. Use the Windows recycle-only API; never fall back to deletion. A synthetic video was verified by hash in the Recycle Bin after its frames and contact sheet were saved. A failed job and a changed source were both left in place.
+- All 85 local Windows checks passed. The [Windows package run](https://github.com/SeanShaffer88/VideoToFrames/actions/runs/48965324264) passed tests, built Setup and PortableApps packages, and ran the packaged root-launcher test. The earlier CI attempt copied a Chocolatey shim, which broke when moved away from its installation. Use the real FFmpeg and ffprobe pair in tests that copy the tools. This merge did not publish a release or test a new installer on a physical Windows PC.
+
 ## Resume checkpoints
 
 - Keep FFmpeg's atomic image writes enabled. Each process writes to its own `attempt-*` folder. A process that survives a closed window must not write into the new process's folder.
