@@ -5,6 +5,7 @@
 - Continue an interrupted extraction without saving the same frames again. The app checks earlier frames before it uses them.
 - Select animated GIFs in the file picker. The app saves one pass through the animation.
 - Choose Windows Setup or a PortableApps installer. The installer and the portable launcher show the app icon.
+- Keep your own copy of FFmpeg next to the app. Setup and PortableApps do not include it.
 
 ## 1.1.0
 
