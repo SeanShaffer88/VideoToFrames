@@ -1,5 +1,5 @@
 #requires -Version 5.1
-param([string]$PortableIconsDirectory)
+param([string]$PortableIconsDirectory, [ValidatePattern('^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$')] [string]$Version)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 $compiler = @('Framework64','Framework') | ForEach-Object {
@@ -8,6 +8,19 @@ $compiler = @('Framework64','Framework') | ForEach-Object {
 if (-not $compiler) { throw 'The .NET Framework C# compiler was not found.' }
 $out = Join-Path $PSScriptRoot 'dist'
 [void][IO.Directory]::CreateDirectory($out)
+if (-not $Version) {
+  $match = Select-String -LiteralPath (Join-Path $PSScriptRoot 'CHANGELOG.md') -Pattern '^## (0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\s*$' | Select-Object -First 1
+  if (-not $match) { throw 'A stable version heading is required in CHANGELOG.md.' }
+  $Version = $match.Line.Substring(3).Trim()
+}
+$versionSource = Join-Path $out 'AssemblyVersion.g.cs'
+@"
+using System.Reflection;
+[assembly: AssemblyProduct("VideoToFrames")]
+[assembly: AssemblyVersion("$Version.0")]
+[assembly: AssemblyFileVersion("$Version.0")]
+[assembly: AssemblyInformationalVersion("$Version")]
+"@ | Set-Content -LiteralPath $versionSource -Encoding ASCII
 $icon = Join-Path $out 'VideoToFrames.ico'
 
 # Indigo tile, film perforations, and two offset cyan frames.
@@ -64,6 +77,6 @@ try {
   foreach ($bytes in $images) { $writer.Write([byte[]]$bytes) }
 } finally { $writer.Dispose() }
 $exe = Join-Path $out 'VideoToFrames.exe'
-& $compiler /nologo /target:winexe /platform:anycpu /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll "/win32icon:$icon" "/out:$exe" (Join-Path $PSScriptRoot 'Launcher.cs') (Join-Path $PSScriptRoot 'MediaWorker.cs')
+& $compiler /nologo /target:winexe /platform:anycpu /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll "/win32icon:$icon" "/out:$exe" (Join-Path $PSScriptRoot 'Launcher.cs') (Join-Path $PSScriptRoot 'MediaWorker.cs') $versionSource
 if ($LASTEXITCODE -ne 0) { throw "Launcher build failed ($LASTEXITCODE)." }
 Write-Output $exe

@@ -2,11 +2,7 @@
 
 ## Available now
 
-Version 1.2.0 is available as Windows Setup and a PortableApps package. It extracts numbered frames from videos and GIFs, builds a contact sheet, and can resume a verified partial job. FFmpeg is supplied separately.
-
-## In development
-
-The Windows window adds exact frame counts, progress, a choice to skip counting, interval sampling, and timestamped contact sheets. Check the new window and packages on Windows before release.
+Version 1.3.0 has a small Windows window with exact frame counts, progress, and a choice to skip counting. It can save frames at intervals, add timestamps to the contact sheet, and resume a verified partial job. Windows Setup and PortableApps do not include FFmpeg.
 
 ## Next checks
 

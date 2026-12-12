@@ -1,12 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.3.0
 
 - Use Browse to select a video. See the frame count before you start.
 - Stop the count to start without a total or cancel the job.
 - Follow the frame counter without a command window. Open the output folder when the job ends.
+- Use Tab and Enter to operate the window. The app follows the Windows contrast theme.
 - Save one frame at set intervals. Add timestamps to the contact sheet if you need them.
-- Add timestamps without reading the video again.
 - Send the source to the Recycle Bin after a successful job. This option is off by default.
 
 ## 1.2.0

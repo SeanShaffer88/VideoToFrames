@@ -55,7 +55,7 @@ $info = Join-Path $pafTree 'App/AppInfo'
 
 # Render the EXE and PortableApps icons from the same art, without asking
 # legacy GDI+ to decode or resize a PNG-backed icon.
-& "$env:WINDIR/System32/WindowsPowerShell/v1.0/powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $repo 'Build-Launcher.ps1') -PortableIconsDirectory $info
+& "$env:WINDIR/System32/WindowsPowerShell/v1.0/powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $repo 'Build-Launcher.ps1') -PortableIconsDirectory $info -Version $Version
 if ($LASTEXITCODE -ne 0) { throw 'VideoToFrames launcher build failed.' }
 $exe = Join-Path $repo 'dist/VideoToFrames.exe'
 $ico = Join-Path $repo 'dist/VideoToFrames.ico'
@@ -129,7 +129,7 @@ The PortableApps.com Installer source is included separately.
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'The Windows x64 .NET Framework compiler is required.' }
 $portableLauncher = Join-Path $pafTree 'VideoToFramesPortable.exe'
-& $compiler /nologo /target:winexe /platform:anycpu /reference:System.Windows.Forms.dll "/win32icon:$ico" "/out:$portableLauncher" (Join-Path $PSScriptRoot 'PortableLauncher.cs')
+& $compiler /nologo /target:winexe /platform:anycpu /reference:System.Windows.Forms.dll "/win32icon:$ico" "/out:$portableLauncher" (Join-Path $PSScriptRoot 'PortableLauncher.cs') (Join-Path $repo 'dist/AssemblyVersion.g.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Portable launcher build failed.' }
 
 @"
@@ -207,6 +207,12 @@ foreach ($name in $payloadFiles) {
     }
 }
 if ((Hash $rootExe) -ne (Hash $portableLauncher)) { throw 'PAF root launcher differs from the built launcher.' }
+foreach ($binary in @($setup, $paf, $rootExe, (Join-Path $setupTree 'VideoToFrames.exe'))) {
+    $versionInfo = [Diagnostics.FileVersionInfo]::GetVersionInfo($binary)
+    # CrimsonInstall's display string uses three parts. Compare the fixed PE version.
+    $fixed = '{0}.{1}.{2}.{3}' -f $versionInfo.FileMajorPart, $versionInfo.FileMinorPart, $versionInfo.FileBuildPart, $versionInfo.FilePrivatePart
+    if ($fixed -cne "$Version.0") { throw "Packaged executable has the wrong file version ($fixed): $binary" }
+}
 if ((Hash (Join-Path $setupTree 'CrimsonInstall-LICENSE.txt')) -ne (Hash (Join-Path $PSScriptRoot 'CrimsonInstall-LICENSE.txt')) -or
     (Hash (Join-Path $pafVerified 'Other/Source/PortableApps.comInstaller-LICENSE.txt')) -ne (Hash $officialLicense) -or
     -not (Test-Path -LiteralPath (Join-Path $pafVerified 'Other/Source/PortableApps.comInstaller.nsi') -PathType Leaf)) {

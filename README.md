@@ -1,6 +1,6 @@
 # VideoToFrames
 
-Extract every frame from a video or an animated GIF as a numbered PNG or JPG on Windows. A separate `contact-sheet.png` shows all frames in one grid. VideoToFrames works locally and does not change the original file.
+Extract every frame from a video or an animated GIF as a numbered PNG or JPG on Windows. A separate `contact-sheet.png` shows all frames in one grid. VideoToFrames works locally and leaves the original file in place by default.
 
 **On this page:** [Start here](#start-here) · [Guide](#help-and-reference) · [Changelog](CHANGELOG.md)
 
@@ -10,13 +10,12 @@ Extract every frame from a video or an animated GIF as a numbered PNG or JPG on 
 2. Install [FFmpeg 6 or newer](https://ffmpeg.org/download.html) if you do not already have it. The packages do not include FFmpeg. Put its folder on PATH, or put a complete local build with its DLLs and license in the app's tools/ffmpeg folder. PortableApps also accepts Data/FFmpeg/bin.
 3. Open **VideoToFrames.exe** (or **VideoToFramesPortable.exe** for PortableApps).
 
-### New Windows window
-
-The new window is in development builds. Release 1.2.0 still uses the original file picker.
+### Extract frames
 
 - Select **Browse** to choose one video or GIF. VideoToFrames counts the frames first. It saves nothing until you confirm.
 - Select **Stop Counting** to choose **Skip Count and Extract** or **Cancel Job**. If you skip, the counter shows the processed frames without guessing a total.
-- For long jobs and large contact sheets, check the separate warning. No command window opens. Open the output folder from the app when it finishes.
+- For long jobs and large contact sheets, check the separate warning. To save fewer frames, stop the job and change the interval in **Options**. No command window opens.
+- Use Tab to move between controls and Enter to activate a button. Press Esc to stop counting. Choose **Open Output Folder** when the job finishes. The window follows the Windows contrast theme.
 - Use **Options** to save one frame every few seconds or show timestamps on the contact sheet. **Every Frame** is the default. A video with gaps saves only real frames, not duplicates to fill empty intervals.
 
 The output is next to the video. For holiday.mp4, open holiday_frames/contact-sheet.png to see the grid. Full-size images are also saved. The GUI continues a verified partial job and can reuse a verified finished job. It does not overwrite previous work.
