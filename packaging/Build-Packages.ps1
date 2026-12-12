@@ -62,7 +62,7 @@ $ico = Join-Path $repo 'dist/VideoToFrames.ico'
 $setupInput = Join-Path $work 'setup-input'
 $payload = Join-Path $setupInput 'payload'
 [void][IO.Directory]::CreateDirectory($payload)
-$payloadFiles = @('VideoToFrames.exe','VideoToFrames.cmd','VideoToFrames.ps1','LICENSE','README.md')
+$payloadFiles = @('VideoToFrames.exe','VideoToFrames.cmd','VideoToFrames.ps1','RecycleSource.cs','LICENSE','README.md')
 Copy-Item -LiteralPath $exe -Destination $payload
 foreach ($name in $payloadFiles | Select-Object -Skip 1) { Copy-Item -LiteralPath (Join-Path $repo $name) -Destination $payload }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'CrimsonInstall-LICENSE.txt') -Destination $payload

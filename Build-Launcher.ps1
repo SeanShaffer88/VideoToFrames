@@ -64,6 +64,6 @@ try {
   foreach ($bytes in $images) { $writer.Write([byte[]]$bytes) }
 } finally { $writer.Dispose() }
 $exe = Join-Path $out 'VideoToFrames.exe'
-& $compiler /nologo /target:winexe /platform:anycpu /reference:System.Windows.Forms.dll "/win32icon:$icon" "/out:$exe" (Join-Path $PSScriptRoot 'Launcher.cs')
+& $compiler /nologo /target:winexe /platform:anycpu /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll "/win32icon:$icon" "/out:$exe" (Join-Path $PSScriptRoot 'Launcher.cs') (Join-Path $PSScriptRoot 'MediaWorker.cs')
 if ($LASTEXITCODE -ne 0) { throw "Launcher build failed ($LASTEXITCODE)." }
 Write-Output $exe

@@ -14,6 +14,16 @@ $videos = Join-Path $root 'User media with spaces & punctuation'
 [void][IO.Directory]::CreateDirectory($videos)
 $launcher = Join-Path $tree 'VideoToFramesPortable.exe'
 $toolRoot = Join-Path $tree 'Data/FFmpeg/bin'
+$nested = Join-Path $tree 'App/VideoToFrames/VideoToFrames.exe'
+foreach ($binary in @($launcher,$nested)) {
+    $bytes = [IO.File]::ReadAllBytes($binary)
+    $pe = [BitConverter]::ToInt32($bytes, 60)
+    if ([BitConverter]::ToUInt32($bytes, $pe) -ne 0x4550 -or
+        [BitConverter]::ToUInt16($bytes, $pe+24+68) -ne 2) {
+        throw "The packaged launcher is not a Windows GUI executable: $binary"
+    }
+}
+Write-Output 'Both packaged launchers use the Windows GUI subsystem.'
 function Invoke-Portable([string]$Path) {
     $start = New-Object Diagnostics.ProcessStartInfo
     $start.FileName = $launcher

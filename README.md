@@ -6,17 +6,24 @@ Extract every frame from a video or an animated GIF as a numbered PNG or JPG on 
 
 ## Start here
 
-## Quick start
+1. Choose [Windows Setup or PortableApps](https://github.com/SeanShaffer88/VideoToFrames/releases).
+2. Install [FFmpeg 6 or newer](https://ffmpeg.org/download.html) if you do not already have it. The packages do not include FFmpeg. Put its folder on PATH, or put a complete local build with its DLLs and license in the app's tools/ffmpeg folder. PortableApps also accepts Data/FFmpeg/bin.
+3. Open **VideoToFrames.exe** (or **VideoToFramesPortable.exe** for PortableApps).
 
-1. Choose a format from [Releases](https://github.com/SeanShaffer88/VideoToFrames/releases). Use **Setup** for a normal Windows install, **PortableApps** for a folder you can move, or the **ZIP** if the release only has a ZIP. Extract the entire ZIP before you open the app.
-2. Install [FFmpeg 6 or newer](https://ffmpeg.org/download.html) if you do not already have it. None of the published packages include FFmpeg. For a folder that works without a system install, put a complete build, including its DLLs and license, in the app's tools/ffmpeg folder. Add the folder that contains ffmpeg.exe and ffprobe.exe to PATH. For PortableApps, you can put both files in the portable folder's Data\FFmpeg\bin instead. They stay with the app when you move it and when you upgrade it.
-3. Open **VideoToFrames**. In the PortableApps folder, open **VideoToFramesPortable.exe**. Choose a video or GIF, or hold **Ctrl** or **Shift** to select more than one. If you use the source files, open **VideoToFrames.cmd**.
+### New Windows window
 
-For `holiday.mp4`, the first image is `holiday_frames\frame_000000001.png`. Open `holiday_frames\contact-sheet.png` to see all frames from left to right, then top to bottom. Thumbnails get smaller for long videos; the full-size frames do not change. A rerun makes `holiday_frames-2` rather than overwriting earlier images. PNGs can take a lot of space; use JPG for smaller files.
+The new window is in development builds. Release 1.2.0 still uses the original file picker.
 
-Each video gets its own folder, even if two videos share a name. If one video fails, the others still run. The picker shows one warning if extraction can take a long time or make a large contact sheet. Select **OK** to continue or **Cancel** to save nothing. To open the picker without warnings, run `powershell.exe -NoProfile -STA -File .\VideoToFrames.ps1 -SkipLargeWarnings`.
+- Select **Browse** to choose one video or GIF. VideoToFrames counts the frames first. It saves nothing until you confirm.
+- Select **Stop Counting** to choose **Skip Count and Extract** or **Cancel Job**. If you skip, the counter shows the processed frames without guessing a total.
+- For long jobs and large contact sheets, check the separate warning. No command window opens. Open the output folder from the app when it finishes.
+- Use **Options** to save one frame every few seconds or show timestamps on the contact sheet. **Every Frame** is the default. A video with gaps saves only real frames, not duplicates to fill empty intervals.
 
-If the app or PC stops during extraction, choose the same files again. The picker reuses saved frames only after it checks them. It makes a new folder for a finished file if you select it again. An animated GIF gives one pass through the animation, even if the GIF is set to loop.
+The output is next to the video. For holiday.mp4, open holiday_frames/contact-sheet.png to see the grid. Full-size images are also saved. The GUI continues a verified partial job and can reuse a verified finished job. It does not overwrite previous work.
+
+Use VideoToFrames.cmd for the original multi-file picker. The command-line interface still supports batches, PNG, and JPG. An animated GIF gives one pass through the animation.
+
+In **Options**, select **Move source to the Recycle Bin after this job** for an opt-in cleanup. It applies only to the next job. VideoToFrames keeps the source if extraction fails or Windows cannot move the file safely. It never falls back to permanent deletion.
 
 ## Help and reference
 
@@ -45,11 +52,21 @@ Add `-Resume` to the same `-Video` or `-BatchList` command to continue a job. Th
 
 Commands run without warnings by default. Add `-WarnLarge` for optional notices without a prompt. Use `-Preflight` to see the estimates without saving any files. Both switches add `estimate` and `warnings` to each JSON result. A preflight success means the input file is accessible, not that it will extract. Video estimates use `ffprobe.exe` beside FFmpeg or on PATH; if it cannot read the details, the estimates are unknown. The contact sheet dimensions are estimates, not a PNG file size or a promise of how long the job will take.
 
+Add -CountFrames to -Preflight to get an exact count instead of a metadata estimate. This can take time, but it creates no images. Use -SampleSeconds 10 for one saved frame per ten-second interval, or -TimestampSheet to label the grid. Timestamps use the video timing, not frame number divided by frame rate. They do not change the individual images. Use a larger sampling interval on long videos to keep labels readable.
+
+Command-line examples for the new options:
+
+    powershell.exe -NoProfile -File .\VideoToFrames.ps1 -Video .\clip.mkv -Preflight -CountFrames -SampleSeconds 10 -Json
+    powershell.exe -NoProfile -File .\VideoToFrames.ps1 -Video .\clip.mkv -SampleSeconds 10 -TimestampSheet -Resume -ProgressEvents -Json
+    powershell.exe -NoProfile -File .\VideoToFrames.ps1 -BatchList .\videos.json -SampleSeconds 10 -TimestampSheet -Resume -ProgressEvents -Json
+
+Run an extraction without CountFrames to skip pre-count. Add WarnLarge for non-interactive warnings. Add -RecycleSource for a single input or batch to move each successfully processed source to the Recycle Bin. Check sourceRecycled and sourceRecycleError in JSON. A failed move does not discard successful output. Cancel command-line work with Ctrl+C; use Resume to continue verified output with the same options. With ProgressEvents, JSON stays on standard output. Standard error carries VTF frames 46 when frames are saved and VTF sheet 46 when work on the contact sheet begins. Batch events include the one-based item number, for example VTF 2 frames 46.
+
 The first real video track is extracted in display order without converting it to a constant frame rate. Cover art is ignored. Filenames show order, not timestamps. An incomplete run never gets the finished `_frames` name.
 
 ## Build and test
 
-Use Windows PowerShell 5.1 or newer. Run `.\Build-Launcher.ps1` to build the icon-bearing launcher and icon in `dist\`. The EXE needs both scripts beside it. Run `.\Test.ps1` to test extraction, batch results, and large-job warnings with generated videos. It does not use your videos.
+Use Windows PowerShell 5.1 or newer. Run `.\Build-Launcher.ps1` to build the icon-bearing launcher and icon in `dist\`. Keep the EXE, both scripts, and RecycleSource.cs together. Run `.\Test.ps1` to test extraction, batch results, and large-job warnings with generated videos. It does not use your videos.
 
 See [Windows packaging](packaging/README.md) for package builds, and [developer notes](DEVELOPER-NOTES.md) for release checks and known limits.
 
