@@ -38,3 +38,12 @@ Run `Test.ps1` with FFmpeg and FFprobe. On Windows 11, select the long-job and l
 - PowerShell 5.1 can return an empty exit code for a short-lived installer tool started with `Start-Process` and redirected output. Start the tool directly with a retained process handle and drain both streams before reading the exit code.
 - Render PortableApps preview PNGs from the original art. Legacy GDI+ can fail when converting a PNG-backed ICO entry to a bitmap. The EXE icon retains all four original sizes. Verify the final PortableApps installer and its root launcher against that source icon.
 - The rebuilt Setup passed a per-user install, all 11 installer verification checks, extraction and resume of eight test frames, and removal without deleting the source or its images. The extracted PortableApps launcher used FFmpeg from its own `Data` folder and left the test video unchanged. The extraction suite passed all 47 checks.
+
+## 1.3.0 Windows package qualification
+
+- GitHub run 48971515851 built both final packages from 2a2902d218a69ca5d6c92465a5905cb15ccfdfe4. The merge at 51a88ba71decda8906c6db6f94bc5065bc5be9c3 has the same tree. The Windows extraction and GUI checks and portable root launcher passed.
+- The release pins CrimsonInstall 0.16.1. A disposable Windows runner installed the published 1.2.0 and upgraded it in place. The replacement passed 13 installer checks and made two timestamped samples. Uninstall left the source, result, and unrelated files at both tested depths intact.
+- The original installer swept the custom install folder during uninstall. Do not use that stub for this version. Reuse the real, paired FFmpeg path across CI steps instead of rediscovering a Chocolatey shim or multiple command matches.
+- PortableApps uses the same app icon on its installer and launcher. The CI check ran the actual packaged root launcher with the local FFmpeg pair in Data. Inspection confirmed the installer keeps Data on upgrade. The 1.3.0 PortableApps wizard was not re-qualified on a physical Windows PC.
+- Setup SHA-256: 241f683badbf3136430ba57adad0676d75ca585a7d6c7d41bdabac9d1100a9ee.
+- PortableApps SHA-256: c7b943372ba3163e22e708029c181399171235ffbadfb3563cf5a11998e5180b.
