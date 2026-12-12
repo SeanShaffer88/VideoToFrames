@@ -45,6 +45,7 @@ jobs:
           $env:PATH = "$mediaDir;$env:PATH"
           $mediaDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           $encoder = Join-Path $mediaDir 'ffmpeg.exe'
+          "VTF_TEST_FFMPEG=$encoder" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           ./Test.ps1 -FFmpegPath $encoder
           ./Test-Gui.ps1 -FFmpegPath $encoder
       - name: Build and inspect Setup and PortableApps packages
@@ -59,12 +60,12 @@ jobs:
         run: |
           $asset = Get-ChildItem -LiteralPath dist/packages -Filter '*-x64-Setup.exe' -File
           if (@($asset).Count -ne 1) { throw 'Expected one Windows Setup.' }
-          $encoder = (Get-Command ffmpeg.exe -CommandType Application).Source
+          $encoder = $env:VTF_TEST_FFMPEG
           ./packaging/Test-InstalledUpgrade.ps1 -Candidate $asset.FullName -FFmpeg $encoder
       - name: Prove the extracted root launcher runs the packaged script
         shell: pwsh
         run: |
-          $ffmpeg = Get-Command ffmpeg.exe -ErrorAction SilentlyContinue
+          $ffmpeg = $env:VTF_TEST_FFMPEG
           $ffmpegDirectory = if ($ffmpeg) { Split-Path -Parent $ffmpeg.Source }
           $argsForTest = @{ PortableRoot = 'dist/packages/work/verified package with spaces' }
           if ($ffmpegDirectory -and (Test-Path -LiteralPath (Join-Path $ffmpegDirectory 'ffprobe.exe'))) {
