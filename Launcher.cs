@@ -24,17 +24,38 @@ internal static class Launcher
     }
 }
 
+// Follow the Windows contrast theme without changing its palette or the user's settings.
+internal sealed class SystemContrastLink : LinkLabel
+{
+    internal SystemContrastLink() { ApplyContrast(SystemInformation.HighContrast); }
+
+    protected override void OnSystemColorsChanged(EventArgs e)
+    {
+        base.OnSystemColorsChanged(e);
+        ApplyContrast(SystemInformation.HighContrast);
+    }
+
+    internal void ApplyContrast(bool highContrast)
+    {
+        LinkColor = highContrast ? SystemColors.ControlText : Color.Empty;
+        ActiveLinkColor = highContrast ? SystemColors.ControlText : Color.Empty;
+        VisitedLinkColor = highContrast ? SystemColors.ControlText : Color.Empty;
+        DisabledLinkColor = highContrast ? SystemColors.GrayText : Color.Empty;
+        LinkBehavior = highContrast ? LinkBehavior.AlwaysUnderline : LinkBehavior.SystemDefault;
+    }
+}
+
 internal sealed class FramesWindow : Form
 {
     private const string Title = "VideoToFrames";
     private readonly string directory;
     private readonly Button browse = new Button { Text = "&Browse\u2026", AutoSize = true, TabIndex = 0 };
-    private readonly LinkLabel options = new LinkLabel { Text = "&Options", AutoSize = true, Margin = new Padding(12, 10, 3, 3), TabIndex = 1 };
+    private readonly LinkLabel options = new SystemContrastLink { Text = "&Options", AutoSize = true, Margin = new Padding(12, 10, 3, 3), TabIndex = 1 };
     private readonly Button cancelCount = new Button { Text = "&Stop Counting", AutoSize = true, Visible = false, TabIndex = 2 };
     private readonly Button openFolder = new Button { Text = "&Open Output Folder", AutoSize = true, Visible = false, TabIndex = 3 };
     private readonly Label source = new Label { AutoEllipsis = true, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
-    private readonly Label counter = new Label { AutoSize = true };
-    private readonly Label status = new Label { AutoSize = true };
+    private readonly Label counter = new Label { AutoSize = true, AccessibleName = "Frames processed" };
+    private readonly Label status = new Label { Dock = DockStyle.Fill, AutoEllipsis = true };
     private readonly ProgressBar meter = new ProgressBar { Minimum = 0, Maximum = 100, Dock = DockStyle.Fill, AccessibleName = "Frame extraction progress" };
     private readonly Func<string, string, MessageBoxButtons, MessageBoxIcon, DialogResult> confirm;
     private readonly Func<bool> offerSkip;
@@ -50,7 +71,8 @@ internal sealed class FramesWindow : Form
     {
         directory = appDirectory;
         this.confirm = confirm ?? ((message, title, buttons, icon) =>
-            MessageBox.Show(this, message, title, buttons, icon, MessageBoxDefaultButton.Button2));
+            MessageBox.Show(this, message, title, buttons, icon, buttons == MessageBoxButtons.OK
+                ? MessageBoxDefaultButton.Button1 : MessageBoxDefaultButton.Button2));
         this.offerSkip = offerSkip;
         Text = Title;
         AutoScaleDimensions = new SizeF(96, 96);
@@ -92,6 +114,7 @@ internal sealed class FramesWindow : Form
         layout.Controls.Add(status, 0, 4);
         layout.Controls.Add(openFolder, 0, 5);
         Controls.Add(layout);
+        AcceptButton = browse;
         ActiveControl = browse;
         browse.Click += async delegate { await PickFile(); };
         options.LinkClicked += delegate { ShowOptions(); };
@@ -117,6 +140,8 @@ internal sealed class FramesWindow : Form
 
     internal async Task ProcessFile(string file)
     {
+        if (cancel != null) return;
+        AcceptButton = null;
         string signal = @"Local\VideoToFrames-" + Guid.NewGuid().ToString("N");
         bool recycle = recycleSource;
         recycleSource = false;
@@ -128,6 +153,7 @@ internal sealed class FramesWindow : Form
         options.Enabled = false;
         countStopped = false;
         SetCounting(true);
+        cancelCount.Select();
         source.Text = Path.GetFileName(file);
         total = processed = 0;
         UpdateCounter(0);
@@ -160,7 +186,9 @@ internal sealed class FramesWindow : Form
                     cancel.Reset();
                     countStopped = false;
                     status.Text = "Checking for large jobs\u2026";
+                    SetMarquee(true);
                     plan = await Task.Run(() => MediaWorker.Run(directory, file, MediaOperation.Plan, signal, null, sampleSeconds, timestamps));
+                    SetMarquee(false);
                     if (closePending) return;
                 } else {
                     var estimate = MediaWorker.Value(plan, "estimate") as Dictionary<string, object>;
@@ -183,7 +211,7 @@ internal sealed class FramesWindow : Form
                 if (watch.Elapsed.TotalSeconds >= 60 && warnings.IndexOf("few minutes", StringComparison.Ordinal) < 0)
                     warnings = "This video took a while to count. Extracting it may take a few minutes or longer.\r\n\r\n" + warnings;
                 if (!String.IsNullOrWhiteSpace(warnings) && confirm(
-                    warnings.Trim() + "\r\n\r\nNo images have been saved. Continue?",
+                    warnings.Trim() + "\r\n\r\nChoose No to stop. Use Options to save fewer frames.\r\n\r\nContinue?",
                     "Check This Job", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) {
                     status.Text = "Nothing was saved.";
                     return;
@@ -203,15 +231,14 @@ internal sealed class FramesWindow : Form
                 if (recycle) {
                     status.Text = Object.Equals(MediaWorker.Value(result, "sourceRecycled"), true)
                         ? "Frames saved. Source moved to the Recycle Bin."
-                        : "Frames saved. Source was not recycled.";
+                        : "Frames saved. The source is still in its original folder.";
                 }
                 openFolder.Visible = true;
-                openFolder.Select();
             }
         } catch (Exception error) {
             if (!closePending && !countStopped) {
                 status.Text = "Could not finish. Check the message for details.";
-                MessageBox.Show(this, error.Message, Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                confirm(error.Message, Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         } finally {
             SetMarquee(false);
@@ -220,8 +247,15 @@ internal sealed class FramesWindow : Form
             cancel = null;
             browse.Enabled = true;
             options.Enabled = true;
-            if (countStopped && !closePending) browse.Select();
-            if (closePending) BeginInvoke((Action)Close);
+            if (closePending) {
+                BeginInvoke((Action)Close);
+            } else if (output != null && Directory.Exists(output) && total > 0 && processed == total) {
+                AcceptButton = openFolder;
+                openFolder.Select();
+            } else {
+                AcceptButton = browse;
+                browse.Select();
+            }
         }
     }
 
@@ -369,7 +403,7 @@ internal sealed class FramesWindow : Form
     private void OpenResult()
     {
         try {
-            if (!Directory.Exists(output)) throw new DirectoryNotFoundException("The output folder is no longer available.");
+            if (!Directory.Exists(output)) throw new DirectoryNotFoundException("The output folder is no longer available. Select Browse to choose the video again.");
             using (Process.Start(new ProcessStartInfo(output) { UseShellExecute = true, Verb = "open" })) { }
         } catch (Exception error) {
             MessageBox.Show(this, error.Message, Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);

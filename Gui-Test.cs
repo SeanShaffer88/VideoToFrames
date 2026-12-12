@@ -49,9 +49,12 @@ internal static class GuiTest
             Check(!Directory.Exists(Stem(gif)), "GIF count did not create a folder");
             var gifResult = MediaWorker.Run(app, gif, MediaOperation.Extract, signal, null);
             Check(MediaWorker.PositiveCount(gifResult, "frames") == 6, "looping GIF count agrees with extraction");
+            string untouched = Convert.ToBase64String(File.ReadAllBytes(longClip));
             stop.Set();
             Reject(() => MediaWorker.Run(app, longClip, MediaOperation.Count, signal, null), "Processing stopped", "count cancellation returns without extracting");
-            Reject(() => MediaWorker.Run(app, longClip, MediaOperation.Extract, signal, null), "Processing stopped", "extraction cancellation returns without extracting");
+            Reject(() => MediaWorker.Run(app, longClip, MediaOperation.Extract, signal, null, recycle: true), "Processing stopped", "extraction cancellation returns without extracting");
+            Check(File.Exists(longClip) && Convert.ToBase64String(File.ReadAllBytes(longClip)) == untouched,
+                "canceling extraction with recycling selected keeps the original bytes");
             Check(!Directory.Exists(Stem(longClip)), "cancel left no finished output");
 
             stop.Reset();
@@ -59,6 +62,15 @@ internal static class GuiTest
             var sampleInfo = MediaWorker.Value(samplePlan, "estimate") as System.Collections.Generic.Dictionary<string, object>;
             Check(MediaWorker.PositiveCount(sampleInfo, "frames") == 3, "exact pre-count selects only the interval frames");
             Check(!Directory.Exists(Stem(longClip)), "sample pre-count created no output");
+        }
+
+        using (var link = new SystemContrastLink()) {
+            link.ApplyContrast(true);
+            Check(link.LinkColor == SystemColors.ControlText && link.VisitedLinkColor == SystemColors.ControlText &&
+                link.ActiveLinkColor == SystemColors.ControlText && link.LinkBehavior == LinkBehavior.AlwaysUnderline,
+                "the contrast palette uses Windows text and underlines Options");
+            link.ApplyContrast(false);
+            Check(link.LinkBehavior == LinkBehavior.SystemDefault, "normal mode restores native link styling");
         }
 
         int prompts = 0;
@@ -70,9 +82,12 @@ internal static class GuiTest
             }
             Check(prompts == 2 && buttons == MessageBoxButtons.YesNo && body.Contains("few minutes"),
                 "long job gets a separate confirmation");
+            Check(body.Contains("Choose No to stop") && body.Contains("Use Options"), "large-job warning explains how to save fewer frames");
             return DialogResult.No;
         })) {
             var handle = window.Handle;
+            Check(((Button)window.AcceptButton).Text.StartsWith("&Browse") &&
+                window.ActiveControl == window.AcceptButton, "the initial Enter action and focus are Browse");
             // Pump the WinForms context without opening a desktop window.
             Task work = window.ProcessFile(longClip);
             var timeout = Stopwatch.StartNew();
@@ -87,6 +102,7 @@ internal static class GuiTest
             var labels = layout.Controls.OfType<Label>().Select(x => x.Text).ToArray();
             Check(labels.Contains("0/6 Frames Processed"), "counter uses the confirmed exact denominator");
             Check(labels.Contains("Nothing was saved."), "window explains a declined job");
+            Check(((Button)window.AcceptButton).Text.StartsWith("&Browse"), "declining a job restores Browse as the Enter action");
             Check(window.ClientSize.Width <= 500 && layout.Controls.OfType<FlowLayoutPanel>().Single().Controls.OfType<Button>().Count(x => x.Text.Contains("Browse")) == 1,
                 "window stays compact and has one Browse button");
 
@@ -100,6 +116,7 @@ internal static class GuiTest
             var layout = window.Controls.OfType<TableLayoutPanel>().Single();
             Check(window.CancelButton != null && ((Button)window.CancelButton).Text == "&Stop Counting",
                 "Stop Counting and Escape are available during the count");
+            Check(window.AcceptButton == null, "a busy window does not assign Enter to a destructive action");
             window.CancelCount();
             var timeout = Stopwatch.StartNew();
             while (!work.IsCompleted && timeout.ElapsedMilliseconds < 30000) {
@@ -143,6 +160,7 @@ internal static class GuiTest
             work.GetAwaiter().GetResult();
             Check(warnings == 1 && Directory.GetFiles(Stem(longClip), "frame_*.png").Length == 6 &&
                 File.Exists(Path.Combine(Stem(longClip), "contact-sheet.png")), "skip extracts all frames and a contact sheet");
+            Check(((Button)window.AcceptButton).Text == "&Open Output Folder", "Enter opens the finished output folder");
             Check(controlsInSkip.Controls.OfType<Label>().Any(x => x.Text == "6/6 Frames Processed"),
                 "skip shows the actual total when extraction finishes");
             if (evidence != "none") {
