@@ -54,6 +54,13 @@ jobs:
           if (-not $match) { throw 'Add the package version to CHANGELOG.md before building.' }
           $version = $match.Line.Substring(3).Trim()
           ./packaging/Build-Packages.ps1 -Version $version -OutputDirectory dist/packages -ToolCache "$env:RUNNER_TEMP/vtf-tools" -FetchBuildTools
+      - name: Upgrade a released copy and verify safe uninstall
+        shell: pwsh
+        run: |
+          $asset = Get-ChildItem -LiteralPath dist/packages -Filter '*-x64-Setup.exe' -File
+          if (@($asset).Count -ne 1) { throw 'Expected one Windows Setup.' }
+          $encoder = (Get-Command ffmpeg.exe -CommandType Application).Source
+          ./packaging/Test-InstalledUpgrade.ps1 -Candidate $asset.FullName -FFmpeg $encoder
       - name: Prove the extracted root launcher runs the packaged script
         shell: pwsh
         run: |
