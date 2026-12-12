@@ -22,6 +22,31 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Test VideoToFrames on synthetic media
+        shell: pwsh
+        run: |
+          $ffmpeg = Get-Command ffmpeg.exe -CommandType Application -ErrorAction SilentlyContinue
+          if (-not $ffmpeg) {
+            choco install ffmpeg -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Could not install the media test dependency.' }
+            $env:PATH = "$env:ChocolateyInstall\bin;$env:PATH"
+            $ffmpeg = Get-Command ffmpeg.exe -CommandType Application
+          }
+          # The shim depends on its install location. Tests copy the real tools.
+          $mediaDir = Split-Path -Parent $ffmpeg.Source
+          $chocoMedia = Join-Path $env:ChocolateyInstall 'lib\ffmpeg\tools'
+          if ($mediaDir -ieq (Join-Path $env:ChocolateyInstall 'bin') -and (Test-Path -LiteralPath $chocoMedia)) {
+            $realEncoder = Get-ChildItem -LiteralPath $chocoMedia -Filter ffmpeg.exe -File -Recurse |
+              Where-Object { Test-Path -LiteralPath (Join-Path $_.DirectoryName 'ffprobe.exe') -PathType Leaf } |
+              Select-Object -First 1
+            if (-not $realEncoder) { throw 'Could not find the real FFmpeg and ffprobe files behind the shim.' }
+            $mediaDir = $realEncoder.DirectoryName
+          }
+          $env:PATH = "$mediaDir;$env:PATH"
+          $mediaDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $encoder = Join-Path $mediaDir 'ffmpeg.exe'
+          ./Test.ps1 -FFmpegPath $encoder
+          ./Test-Gui.ps1 -FFmpegPath $encoder
       - name: Build and inspect Setup and PortableApps packages
         shell: pwsh
         run: |

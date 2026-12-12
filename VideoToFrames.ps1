@@ -9,14 +9,34 @@ param(
   [switch]$WarnLarge,
   [switch]$SkipLargeWarnings,
   [switch]$Preflight,
+  [switch]$CountFrames,
+  [ValidateRange(1,3600)][int]$SampleSeconds,
+  [switch]$TimestampSheet,
+  [switch]$RecycleSource,
+  [switch]$ProgressEvents,
   [switch]$Resume,
   [switch]$Help
 )
 $ErrorActionPreference='Stop'
+$cancelSignal=$null
+if($ProgressEvents -or $CountFrames){[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)}
+function Test-Cancelled {
+  if($cancelSignal -and $cancelSignal.WaitOne(0)){throw 'Processing stopped. Run the same file again to continue any saved frames.'}
+}
+function Write-ProgressEvent([string]$Phase,[long]$Frames) {
+  if($ProgressEvents){
+    $number=$Frames.ToString([Globalization.CultureInfo]::InvariantCulture)
+    if($BatchList){[Console]::Error.WriteLine(('VTF {0} {1} {2}' -f $activeJob,$Phase,$number))}
+    else {[Console]::Error.WriteLine(('VTF {0} {1}' -f $Phase,$number))}
+  }
+}
 if($Help) {
   'Usage: .\VideoToFrames.ps1 [-Video <file> | -BatchList <videos.json>] [-Format png|jpg] [-FFmpegPath <ffmpeg.exe>] [-Json]'
   'Use -WarnLarge for warnings in a command. Use -Preflight to check a job without saving frames.'
   'Use -Resume with -Video or -BatchList to reuse verified frames or a verified completed result.'
+  'Add -CountFrames to -Preflight to decode and count all selected frames without saving images.'
+  'Use -SampleSeconds to save one frame per interval. Use -TimestampSheet to label the contact sheet.'
+  'Use -RecycleSource with -Video or -BatchList to send the source to the Windows Recycle Bin only after success.'
   'With no input arguments, select one or more videos. Use -SkipLargeWarnings to skip the picker warning.'
   exit 0
 }
@@ -27,6 +47,8 @@ function Write-Result($result) {
   } elseif($result.Contains('frames')) {
     Write-Output "Saved $($result.frames) $($result.format.ToUpperInvariant()) frames to: $($result.folder)"
     Write-Output "Contact sheet: $($result.contactSheet)"
+    if($result.sourceRecycled){Write-Output 'Source moved to the Recycle Bin.'}
+    if($result.sourceRecycleError){[Console]::Error.WriteLine("Source was not recycled: $($result.sourceRecycleError)")}
   } elseif($Preflight) {
     Write-Output "Checked: $($result.video)"
   }
@@ -75,7 +97,7 @@ function Get-FFmpegFingerprint([string]$Executable,$Leases) {
   $binding=[IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes(($parts -join [char]10)))
   try { Get-HexDigest $binding } finally { $binding.Dispose() }
 }
-function Get-ContactSheetLayout([long]$frameCount,[int]$frameWidth,[int]$frameHeight) {
+function Get-ContactSheetLayout([long]$frameCount,[int]$frameWidth,[int]$frameHeight,[bool]$Labels=$false) {
   $maxSide=8192
   $columns=[int][Math]::Ceiling([Math]::Sqrt($frameCount))
   $rows=[int][Math]::Ceiling($frameCount / $columns)
@@ -83,31 +105,42 @@ function Get-ContactSheetLayout([long]$frameCount,[int]$frameWidth,[int]$frameHe
   $slotWidth=[int][Math]::Floor($maxSide / $columns)
   $slotHeight=[int][Math]::Floor($maxSide / $rows)
   $gap=if([Math]::Min($slotWidth,$slotHeight) -ge 16){2}else{0}
+  $labelHeight=if($Labels){18}else{0}
+  if($Labels -and ($slotWidth -lt (104+$gap) -or $slotHeight -lt ($labelHeight+4+$gap))){
+    throw 'There are too many frames for readable timestamps. Save fewer frames or turn timestamps off.'
+  }
   $widthLimit=[Math]::Min(320,$slotWidth-$gap)
-  $heightLimit=[Math]::Min(240,$slotHeight-$gap)
+  $heightLimit=[Math]::Min(240,$slotHeight-$gap-$labelHeight)
   $scale=[Math]::Min(1.0,[Math]::Min($widthLimit / $frameWidth,$heightLimit / $frameHeight))
   $width=[int][Math]::Max(1,[Math]::Floor($frameWidth * $scale))
   $height=[int][Math]::Max(1,[Math]::Floor($frameHeight * $scale))
-  return @{columns=$columns; rows=$rows; tileWidth=$width; tileHeight=$height; gap=$gap
-    width=$columns*$width+($columns-1)*$gap; height=$rows*$height+($rows-1)*$gap}
+  if($Labels){$width=[Math]::Max(104,$width)}
+  return @{columns=$columns; rows=$rows; tileWidth=$width; tileHeight=$height; labelHeight=$labelHeight; gap=$gap
+    width=$columns*$width+($columns-1)*$gap; height=$rows*($height+$labelHeight)+($rows-1)*$gap}
 }
 
-function New-ContactSheet([string]$directory,[string]$frameFormat,[long]$frameCount,[string]$sheetPath) {
+function New-ContactSheet([string]$directory,[string]$frameFormat,[long]$frameCount,[string]$sheetPath,[string]$TimelinePath) {
   # Keep one decoded frame in memory. Bound the output even for long videos.
   Add-Type -AssemblyName System.Drawing
   $first=[Drawing.Image]::FromFile((Join-Path $directory ('frame_000000001.'+$frameFormat)))
   try {
-    $layout=Get-ContactSheetLayout $frameCount $first.Width $first.Height
+    $layout=Get-ContactSheetLayout $frameCount $first.Width $first.Height ([bool]$TimelinePath)
   } finally {$first.Dispose()}
   $columns=$layout.columns; $width=$layout.tileWidth; $height=$layout.tileHeight; $gap=$layout.gap
 
   $sheet=New-Object Drawing.Bitmap $layout.width,$layout.height
+  $timeline=$null; $font=$null
   try {
+    if($TimelinePath){
+      $timeline=[IO.File]::OpenText($TimelinePath)
+      $font=[Drawing.Font]::new([Drawing.FontFamily]::GenericMonospace,11,[Drawing.FontStyle]::Regular,[Drawing.GraphicsUnit]::Pixel)
+    }
     $graphics=[Drawing.Graphics]::FromImage($sheet)
     try {
       $graphics.Clear([Drawing.Color]::FromArgb(24,24,24))
       $graphics.InterpolationMode=[Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
       for([long]$index=0;$index -lt $frameCount;$index++) {
+        Test-Cancelled
         $framePath=Join-Path $directory ('frame_{0:D9}.{1}' -f ($index+1),$frameFormat)
         $frame=[Drawing.Image]::FromFile($framePath)
         try {
@@ -115,7 +148,7 @@ function New-ContactSheet([string]$directory,[string]$frameFormat,[long]$frameCo
           $w=[int][Math]::Max(1,[Math]::Floor($frame.Width * $scale))
           $h=[int][Math]::Max(1,[Math]::Floor($frame.Height * $scale))
           $x=[int](($index % $columns)*($width+$gap)+[Math]::Floor(($width-$w)/2))
-          $y=[int]([Math]::Floor($index / $columns)*($height+$gap)+[Math]::Floor(($height-$h)/2))
+          $y=[int]([Math]::Floor($index / $columns)*($height+$layout.labelHeight+$gap)+[Math]::Floor(($height-$h)/2))
           if($w -eq $frame.Width -and $h -eq $frame.Height){
             $graphics.DrawImageUnscaled($frame,$x,$y)
           } else {
@@ -123,10 +156,22 @@ function New-ContactSheet([string]$directory,[string]$frameFormat,[long]$frameCo
             $graphics.DrawImage($frame,$box,0,0,$frame.Width,$frame.Height,[Drawing.GraphicsUnit]::Pixel)
           }
         } finally {$frame.Dispose()}
+        if($timeline) {
+          $label=$timeline.ReadLine()
+          if($null -eq $label){throw 'Could not match each timestamp to a saved frame.'}
+          $labelX=[int](($index % $columns)*($width+$gap)+3)
+          $labelY=[int]([Math]::Floor($index / $columns)*($height+$layout.labelHeight+$gap)+$height+2)
+          $graphics.DrawString($label,$font,[Drawing.Brushes]::White,[single]$labelX,[single]$labelY)
+        }
       }
+      if($timeline -and $null -ne $timeline.ReadLine()){throw 'Could not match each timestamp to a saved frame.'}
     } finally {$graphics.Dispose()}
     $sheet.Save($sheetPath,[Drawing.Imaging.ImageFormat]::Png)
-  } finally {$sheet.Dispose()}
+  } finally {
+    if($timeline){$timeline.Dispose()}
+    if($font){$font.Dispose()}
+    $sheet.Dispose()
+  }
 }
 function Get-VideoFile([string]$path) {
   $file=Get-Item -LiteralPath $path
@@ -177,7 +222,86 @@ function Get-PositiveNumber($value) {
   return $null
 }
 
-function Get-Preflight($file,[string]$ffprobe) {
+function Get-SampleFilter {
+  if(!$SampleSeconds){return}
+  # Save the first real frame in each interval measured from the start.
+  # Subtract timestamps before flooring to avoid accumulating drift after a late frame.
+  $seconds=$SampleSeconds.ToString([Globalization.CultureInfo]::InvariantCulture)
+  return "select=isnan(prev_selected_t)+if(isnan(t)\,0\,gt(floor((t-start_t)/$seconds+0.000000001)\,floor((prev_selected_t-start_t)/$seconds+0.000000001)))"
+}
+
+function Get-DecodedFrameCount([string]$ffmpeg,[string]$source) {
+  Test-Cancelled
+  # Match the stream and frame pacing used for extraction, including GIF and VFR.
+  $lock=[IO.File]::Open($source,'Open','Read','Read')
+  $process=New-Object Diagnostics.Process
+  try {
+    $p=$process.StartInfo
+    $p.FileName=$ffmpeg
+    $p.UseShellExecute=$false
+    $p.CreateNoWindow=$true
+    $p.RedirectStandardOutput=$true
+    $p.RedirectStandardError=$true
+    $filters=@(Get-SampleFilter)
+    $vf=if($filters.Count){' -vf "'+($filters -join ',')+'"'}else{''}
+    $inputOptions=if($filters.Count){' -reinit_filter 0'}else{''}
+    $p.Arguments='-hide_banner -nostdin -loglevel error -xerror -abort_on empty_output -protocol_whitelist file'+$inputOptions+' -i "'+$source+'" -map 0:V:0'+$vf+' -fps_mode passthrough -nostats -stats_period 2 -progress pipe:1 -f null NUL'
+    [void]$process.Start()
+    $output=$process.StandardOutput.ReadToEndAsync()
+    $errors=$process.StandardError.ReadToEndAsync()
+    while(-not $process.WaitForExit(150)){Test-Cancelled}
+    Test-Cancelled
+    if($process.ExitCode -ne 0){throw ('Could not count video frames. '+$errors.Result.Trim())}
+    $frames=[regex]::Matches($output.Result,'(?m)^frame= *([0-9]+)\r?$')
+    if(!$frames.Count -or $output.Result -notmatch '(?m)^progress=end\r?$'){throw 'The frame count did not complete.'}
+    $total=[long]$frames[$frames.Count-1].Groups[1].Value
+    if($total -le 0){throw 'No video frames were found.'}
+    return $total
+  } finally {
+    try { if(-not $process.HasExited){$process.Kill();$process.WaitForExit()} } catch [InvalidOperationException] {}
+    $process.Dispose()
+    $lock.Dispose()
+  }
+}
+
+function Write-TimelineLabels([string]$Trace,[string]$Destination,[long]$Expected) {
+  $reader=[IO.File]::OpenText($Trace)
+  $writer=$null
+  try {
+    $writer=[IO.File]::CreateText($Destination)
+    [long]$n=0
+    $scale=$null
+    while($null -ne ($line=$reader.ReadLine())){
+      if($line -notmatch 'Parsed_showinfo_'){continue}
+      if($line -match 'config in time_base:\s*([0-9]+)/([1-9][0-9]*)'){
+        $scale=[decimal]$Matches[1] / [decimal]$Matches[2]
+        continue
+      }
+      if($line -notmatch '\bn:\s*([0-9]+)\s+pts:\s*(\S+)\s+pts_time:'){continue}
+      if(($n % 128) -eq 0){Test-Cancelled}
+      if([long]$Matches[1] -ne $n){throw 'FFmpeg did not return timestamps in frame order.'}
+      [long]$ticks=0
+      $label='Time unknown'
+      if($scale -and [long]::TryParse($Matches[2],[ref]$ticks) -and $ticks -ne [long]::MinValue){
+        $seconds=$ticks*$scale
+        if([Math]::Abs($seconds) -lt 360000000){
+          $time=[TimeSpan]::FromTicks([long][Math]::Round([Math]::Abs($seconds)*[TimeSpan]::TicksPerSecond))
+          $hours=[long][Math]::Floor($time.TotalHours)
+          $label=('{0}{1:00}:{2:00}:{3:00}.{4:000}' -f $(if($seconds -lt 0){'-'}else{''}),$hours,$time.Minutes,$time.Seconds,$time.Milliseconds)
+        }
+      }
+      $writer.WriteLine($label)
+      $n++
+    }
+    if($n -ne $Expected){throw 'Could not match each timestamp to a saved frame.'}
+  } finally {
+    if($writer){$writer.Dispose()}
+    $reader.Dispose()
+    [IO.File]::Delete($Trace)
+  }
+}
+
+function Get-Preflight($file,[string]$ffprobe,[long]$exactFrames=0) {
   $metadata=Read-VideoMetadata $ffprobe $file.FullName
   $stream=$metadata.streams | Select-Object -First 1
   $duration=Get-PositiveNumber $stream.duration
@@ -187,6 +311,9 @@ function Get-Preflight($file,[string]$ffprobe) {
     $fps=(Get-PositiveNumber $Matches[1]) / (Get-PositiveNumber $Matches[2])
     $frames=Get-PositiveNumber ([Math]::Ceiling($fps * $duration))
   }
+  $sourceFrames=$frames
+  if($SampleSeconds){$frames=if($duration){[Math]::Ceiling($duration/$SampleSeconds)}else{$null}}
+  if($exactFrames -gt 0){$frames=$exactFrames}
   $width=Get-PositiveNumber $stream.width
   $height=Get-PositiveNumber $stream.height
   $rotation=$stream.side_data_list | Where-Object {$null -ne $_.rotation} | Select-Object -First 1
@@ -195,19 +322,24 @@ function Get-Preflight($file,[string]$ffprobe) {
   if([double]::TryParse([string]$angleText,[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$angle) -and
     ([Math]::Abs($angle) % 180) -eq 90){$width,$height=$height,$width}
   $estimate=[ordered]@{sourceBytes=$file.Length; metadataAvailable=($null -ne $stream); durationSeconds=$duration; frames=$frames; contactSheet=$null}
+  if($exactFrames -gt 0){$estimate.frameCountExact=$true}
   $warnings=@()
-  if($file.Length -ge 1GB -or $duration -ge 300 -or $frames -ge 6000 -or ($frames * $width * $height) -ge 10000000000){
+  if($file.Length -ge 1GB -or $duration -ge 300 -or $frames -ge 6000 -or ($sourceFrames * $width * $height) -ge 10000000000){
     $warnings+=[ordered]@{code='long_extraction'; message='Frame extraction may take a while and use more disk space.'}
   }
   if($frames -and $width -and $height) {
     if($frames -gt (8192L * 8192L)){
       $warnings+=[ordered]@{code='large_contact_sheet'; message='The estimated frame count is too high for one contact sheet.'}
     } else {
-      $layout=Get-ContactSheetLayout $frames $width $height
+      $layout=$null
+    try {$layout=Get-ContactSheetLayout $frames $width $height ([bool]$TimestampSheet)}
+    catch {$warnings+=[ordered]@{code='large_contact_sheet';message=$_.Exception.Message}}
+    if($layout){
       $estimate.contactSheet=[ordered]@{width=$layout.width; height=$layout.height}
       if(($layout.width * $layout.height) -ge 20000000) {
         $warnings+=[ordered]@{code='large_contact_sheet'; message="The contact sheet is estimated at $($layout.width) x $($layout.height) pixels. The PNG file size can vary."}
       }
+    }
     }
   }
   return [ordered]@{estimate=$estimate; warnings=$warnings}
@@ -260,7 +392,7 @@ function Get-ResumeState([string]$directory,$identity,[bool]$finished=$false) {
     if([IO.FileInfo]::new($binding).Length -gt 8192){return $null}
     $old=[IO.File]::ReadAllText($binding) | ConvertFrom-Json
     if($old.recipe -ne $identity.recipe -or $old.sourcePathSha256 -cne $identity.sourcePathSha256 -or $old.sourceSha256 -cne $identity.sourceSha256 -or
-      $old.format -ine $identity.format -or $old.ffmpegSha256 -cne $identity.ffmpegSha256){return $null}
+      $old.format -ine $identity.format -or $old.ffmpegSha256 -cne $identity.ffmpegSha256 -or [int]$old.sampleSeconds -ne [int]$identity.sampleSeconds -or [bool]$old.timestampSheet -ne [bool]$identity.timestampSheet){return $null}
     [long]$count=0
     $reader=[IO.BinaryReader]::new([IO.File]::OpenRead($journal))
     try {
@@ -315,17 +447,19 @@ function Save-FrameProgress([string]$scratch,[string]$ready,[string]$frameFormat
   return ($count+$moves.Count)
 }
 
-function New-ExtractionResult([string]$source,[string]$folder,[long]$count,[string]$status,[long]$reused) {
+function New-ExtractionResult([string]$source,[string]$folder,[long]$count,[string]$status,[long]$reused,[string]$sourceHash) {
   $result=[ordered]@{ok=$true; video=$source; folder=$folder; frames=$count; format=$Format; contactSheet=(Join-Path $folder 'contact-sheet.png')}
   if($Resume){$result.resume=[ordered]@{status=$status; reusedFrames=$reused}}
+  if($RecycleSource){$result._sourceHash=$sourceHash}
   return $result
 }
 
 function Invoke-Extraction($file,[string]$ffmpeg,[string]$ffmpegHash,[bool]$resumePartial) {
   $source=$file.FullName
   $stage=$null; $lease=$null; $sourceStream=$null; $scratch=$null; $ready=$null; $verified=$null
-  $reused=0L; $count=0L; $folder=$null
+  $reused=0L; $count=0L; $folder=$null; $timeline=$null
   try {
+    Test-Cancelled
     $parent=$file.DirectoryName
     $stem=$file.BaseName+'_frames'
     # Prevent edits and replacements between the source hash and FFmpeg's read.
@@ -333,6 +467,8 @@ function Invoke-Extraction($file,[string]$ffmpeg,[string]$ffmpegHash,[bool]$resu
     $pathStream=[IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes($source))
     try { $pathHash=Get-HexDigest $pathStream } finally { $pathStream.Dispose() }
     $identity=[ordered]@{recipe=1; sourcePathSha256=$pathHash; format=$Format; sourceSha256=(Get-HexDigest $sourceStream); ffmpegSha256=$ffmpegHash}
+    if($SampleSeconds){$identity.sampleSeconds=$SampleSeconds}
+    if($TimestampSheet){$identity.timestampSheet=$true}
     if($resumePartial) {
       $candidates=Get-ChildItem -LiteralPath $parent -Directory -Force | Sort-Object @{Expression='LastWriteTimeUtc';Descending=$true},FullName
       foreach($candidate in $candidates) {
@@ -344,6 +480,7 @@ function Invoke-Extraction($file,[string]$ffmpeg,[string]$ffmpegHash,[bool]$resu
         if($verified -and $verified.count -gt 0){
           $stage=$candidate.FullName; $ready=$candidateReady; $lease=$candidateLock
           $count=$reused=$verified.count
+          Write-ProgressEvent 'frames' $count
           # A power loss can leave a journal entry for an image that was not moved. Drop only the uncommitted tail.
           $progress=[IO.File]::OpenWrite((Join-Path $ready '.VideoToFrames-frames.sha256'))
           try { $progress.SetLength(65*$count); $progress.Flush($true) } finally {$progress.Dispose()}
@@ -358,7 +495,8 @@ function Invoke-Extraction($file,[string]$ffmpeg,[string]$ffmpegHash,[bool]$resu
           $verified=Get-ResumeState $candidate.FullName $identity $true
           if($verified) {
             if(-not $Json){Write-Host "Already saved and verified: $($file.Name)."}
-            return (New-ExtractionResult $source $candidate.FullName $verified.count 'completed' $verified.count)
+            Write-ProgressEvent 'frames' $verified.count
+            return (New-ExtractionResult $source $candidate.FullName $verified.count 'completed' $verified.count $identity.sourceSha256)
           }
         }
       }
@@ -388,34 +526,57 @@ function Invoke-Extraction($file,[string]$ffmpeg,[string]$ffmpegHash,[bool]$resu
       $p.CreateNoWindow=$true
       $flags=if($Format -eq 'jpg'){'-q:v 2'}else{'-compression_level 3'}
       # Decode from the start. Frame numbers (not time offsets) keep variable-rate video and GIF frames in order.
-      $skip=if($count){' -vf "select=gte(n\,'+$count+')"'}else{''}
-      $inputOptions=if($count){' -reinit_filter 0'}else{''}
+      $filters=@(Get-SampleFilter)
+      $level='error'; $trace=$null; $drain=$null; $log=$null
+      if($TimestampSheet){
+        # Capture selected-frame times in the extraction pass, before the
+        # resume filter skips frames that were already saved.
+        $filters+='showinfo=checksum=0'
+        $level='info'
+        $timeline=Join-Path $scratch 'timestamps.txt'
+      }
+      if($count){$filters+='select=gte(n\,'+$count+')'}
+      $skip=if($filters.Count){' -vf "'+($filters -join ',')+'"'}else{''}
+      $inputOptions=if($filters.Count){' -reinit_filter 0'}else{''}
       $requireFrames=if($count){''}else{' -abort_on empty_output'}
-      $p.Arguments='-hide_banner -nostdin -loglevel error -xerror'+$requireFrames+' -n -protocol_whitelist file'+$inputOptions+' -i "'+$source+'" -map 0:V:0'+$skip+' -fps_mode passthrough '+$flags+' -atomic_writing 1 -start_number '+($count+1)+' frame_%09d.'+$Format
+      $p.Arguments='-hide_banner -nostdin -loglevel '+$level+' -xerror'+$requireFrames+' -n -protocol_whitelist file'+$inputOptions+' -i "'+$source+'" -map 0:V:0'+$skip+' -fps_mode passthrough '+$flags+' -atomic_writing 1 -start_number '+($count+1)+' frame_%09d.'+$Format
       try {
+        if($timeline){$trace=[IO.File]::Create($timeline+'.trace')}
         [void]$process.Start()
-        $log=$process.StandardError.ReadToEndAsync()
+        if($trace){$drain=$process.StandardError.BaseStream.CopyToAsync($trace)}
+        else {$log=$process.StandardError.ReadToEndAsync()}
         do {
           $finished=$process.WaitForExit(150)
+          Test-Cancelled
           do {
             $before=$count
             $count=Save-FrameProgress $scratch $ready $Format $count
+            if($ProgressEvents -and $count -gt $before){Write-ProgressEvent 'frames' $count}
           } while(($count-$before) -eq 128)
         } while(-not $finished)
-        if($process.ExitCode -ne 0){throw ('FFmpeg could not extract the video. '+$log.Result.Trim())}
+        if($process.ExitCode -ne 0){
+          $detail=if($log){$log.Result.Trim()}else{'Extraction with timestamps did not finish.'}
+          throw ('FFmpeg could not extract the video. '+$detail)
+        }
       } finally {
         try { if(-not $process.HasExited){$process.Kill();$process.WaitForExit()} } catch [InvalidOperationException] {}
-        $process.Dispose()
+        try {if($drain){[void]$drain.GetAwaiter().GetResult()}}
+        finally {
+          if($trace){$trace.Dispose()}
+          $process.Dispose()
+        }
       }
     }
     if($count -eq 0){throw 'No video frames were found.'}
     $sheet=Join-Path $ready 'contact-sheet.png'
     if(-not $verified.sheetHash -or -not $reused) {
+      Write-ProgressEvent 'sheet' $count
       if(-not $Json){Write-Host 'Making the contact sheet.'}
       try {
         $temporarySheet=Join-Path $scratch 'contact-sheet.png'
         $sheetDigest=Join-Path $ready '.VideoToFrames-sheet.sha256'
-        New-ContactSheet $ready $Format $count $temporarySheet
+        if($timeline){Write-TimelineLabels ($timeline+'.trace') $timeline $count}
+        New-ContactSheet $ready $Format $count $temporarySheet $timeline
         if([IO.File]::Exists($sheetDigest)){
           # A previous process wrote the checksum but did not publish the sheet.
           if(-not (Test-PlainPath $sheetDigest) -or [IO.File]::Exists($sheet)){throw 'The saved contact sheet is not verified.'}
@@ -425,6 +586,7 @@ function Invoke-Extraction($file,[string]$ffmpeg,[string]$ffmpegHash,[bool]$resu
         [IO.File]::Move($temporarySheet,$sheet)
       } catch { throw "The frames were extracted, but the contact sheet could not be saved. $($_.Exception.Message)" }
     }
+    Test-Cancelled
     $suffix=1
     while($true) {
       $name=if($suffix -eq 1){$stem}else{"$stem-$suffix"}
@@ -438,7 +600,7 @@ function Invoke-Extraction($file,[string]$ffmpeg,[string]$ffmpegHash,[bool]$resu
       $suffix++
     }
     $status=if($reused){'continued'}else{'new'}
-    return (New-ExtractionResult $source $folder $count $status $reused)
+    return (New-ExtractionResult $source $folder $count $status $reused $identity.sourceSha256)
   } catch {
     $message=$_.Exception.Message
     if($stage -and $count -eq 0 -and $ready -and [IO.Directory]::Exists($ready) -and -not @(Get-ChildItem -LiteralPath $ready -Force -Filter 'frame_*').Count) {
@@ -455,6 +617,9 @@ function Invoke-Extraction($file,[string]$ffmpeg,[string]$ffmpegHash,[bool]$resu
   } finally {
     if($sourceStream){$sourceStream.Dispose()}
     if($lease){$lease.Dispose()}
+    if($timeline){
+      try {[IO.File]::Delete($timeline); [IO.File]::Delete($timeline+'.trace')} catch {}
+    }
     if($scratch){try { [IO.Directory]::Delete($scratch,$false) } catch {}}
     if($stage -and ($folder -or -not [IO.Directory]::Exists($ready))){
       try { [IO.File]::Delete((Join-Path $stage '.VideoToFrames-lock')); [IO.Directory]::Delete($stage,$false) } catch {}
@@ -465,6 +630,16 @@ function Invoke-Extraction($file,[string]$ffmpeg,[string]$ffmpegHash,[bool]$resu
 
 $ffmpegLease=$null
 try {
+  if($CountFrames -and -not $Preflight){throw 'Use -CountFrames with -Preflight.'}
+  if($ProgressEvents -and (-not $Json -or (-not $PSBoundParameters.ContainsKey('Video') -and -not $PSBoundParameters.ContainsKey('BatchList')))){
+    throw 'Use -ProgressEvents with -Json and a video or batch list.'
+  }
+  if($ProgressEvents -and $env:VTF_GUI_CANCEL -match '^Local\\VideoToFrames-[0-9a-f]{32}$'){
+    $cancelSignal=[Threading.EventWaitHandle]::OpenExisting($env:VTF_GUI_CANCEL)
+  }
+  if($RecycleSource -and ($Preflight -or (-not $PSBoundParameters.ContainsKey('Video') -and -not $PSBoundParameters.ContainsKey('BatchList')))){
+    throw 'Use -RecycleSource only for extraction with -Video or -BatchList.'
+  }
   $batch=$PSBoundParameters.ContainsKey('BatchList')
   $picker=-not $PSBoundParameters.ContainsKey('Video') -and -not $batch -and -not ($Json -or $Preflight -or $WarnLarge)
   if($batch) {
@@ -507,7 +682,10 @@ try {
   $jobs=@(foreach($inputPath in $inputs){
     try {
       $file=Get-VideoFile $inputPath
-      $plan=if($check){Get-Preflight $file $ffprobe}
+      $exact=if($CountFrames){Get-DecodedFrameCount $ffmpeg $file.FullName}else{0}
+      if($CountFrames){Test-Cancelled}
+      $plan=if($check){Get-Preflight $file $ffprobe $exact}
+      if($CountFrames){Test-Cancelled}
       @{file=$file; plan=$plan}
     } catch {
       $failedSource=if($batch){$inputPath}else{$null}
@@ -541,11 +719,33 @@ try {
     $ffmpegHash=Get-FFmpegFingerprint $ffmpeg $ffmpegLeases
   }
   $results=New-Object 'Collections.Generic.List[object]'
+  $activeJob=0
   foreach($job in $jobs) {
+    $activeJob++
     if($job.result){$result=$job.result}
     elseif($Preflight){$result=[ordered]@{ok=$true; video=$job.file.FullName}}
     else {$result=Invoke-Extraction $job.file $ffmpeg $ffmpegHash ($Resume -or $picker)}
-    if($WarnLarge -or $Preflight) {
+    if($RecycleSource){
+      $result.sourceRecycled=$false
+      if($result.ok){
+        try {
+          Test-Cancelled
+          if(-not $result._sourceHash -or -not (Test-Path -LiteralPath $result.contactSheet -PathType Leaf)){
+            throw 'The extracted output could not be verified.'
+          }
+          if(-not ('VideoToFrames.SourceRecycler' -as [type])){
+            Add-Type -Path (Join-Path $PSScriptRoot 'RecycleSource.cs')
+          }
+          [VideoToFrames.SourceRecycler]::Recycle($result.video,$result._sourceHash)
+          $result.sourceRecycled=$true
+        } catch {
+          $result.sourceRecycleError=$_.Exception.GetBaseException().Message
+        } finally {
+          $result.Remove('_sourceHash')
+        }
+      }
+    }
+    if(($WarnLarge -or $Preflight) -and $job.plan) {
       $result.estimate=$job.plan.estimate
       $result.warnings=@($job.plan.warnings | Where-Object {$null -ne $_})
     }
@@ -568,4 +768,5 @@ try {
   exit 1
 } finally {
   foreach($lease in $ffmpegLeases){$lease.Dispose()}
+  if($cancelSignal){$cancelSignal.Dispose()}
 }
