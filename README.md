@@ -1,4 +1,16 @@
-# VideoToFrames
+<div align="center">
+
+<h1>VideoToFrames</h1>
+<p><strong>Extract video or GIF frames locally, then browse them in a contact sheet.</strong></p>
+<p><a href="https://github.com/SeanShaffer88/VideoToFrames/releases/download/v1.3.0/VideoToFrames-v1.3.0-x64-Setup.exe">Windows Setup</a> · <a href="https://github.com/SeanShaffer88/VideoToFrames/releases/download/v1.3.0/VideoToFramesPortable_1.3.0.paf.exe">PortableApps</a> · <a href="https://github.com/SeanShaffer88/VideoToFrames/releases/download/v1.3.0/SHA256SUMS.txt">SHA-256</a> · <a href="https://github.com/SeanShaffer88/VideoToFrames/releases/tag/v1.3.0">Release notes v1.3.0</a> · <a href="#start-here">Quick start</a> · <a href="CHANGELOG.md">Changelog</a></p>
+<p><a href="https://github.com/SeanShaffer88/VideoToFrames/releases/tag/v1.3.0"><img src="https://img.shields.io/github/v/release/SeanShaffer88/VideoToFrames" alt="Latest release"></a>
+<a href="#start-here"><img src="https://img.shields.io/badge/platform-Windows-555555" alt="Supported target"></a>
+<a href="LICENSE"><img src="https://img.shields.io/github/license/SeanShaffer88/VideoToFrames" alt="MIT license"></a>
+<a href="https://github.com/SeanShaffer88/VideoToFrames/releases"><img src="https://img.shields.io/github/downloads/SeanShaffer88/VideoToFrames/total?label=asset%20downloads" alt="Release asset downloads"></a>
+<a href="https://github.com/SeanShaffer88/VideoToFrames/actions/runs/48971515851"><img src="https://img.shields.io/badge/v1.3.0%20package%20checks-passed-brightgreen" alt="v1.3.0 package checks passed"></a></p>
+<p>Quick guides: <a href="#start-here">English</a> · <a href="docs/i18n/README.es.md">Español</a> · <a href="docs/i18n/README.fr.md">Français</a> · <a href="docs/i18n/README.de.md">Deutsch</a> · <a href="docs/i18n/README.it.md">Italiano</a> · <a href="docs/i18n/README.pt-BR.md">Português (Brasil)</a> · <a href="docs/i18n/README.pl.md">Polski</a> · <a href="docs/i18n/README.ja.md">日本語</a> · <a href="docs/i18n/README.zh-Hans.md">简体中文</a></p>
+<p><sub>Localized quick guides are machine-assisted and pending native-language review; they do not imply app-interface localization.</sub></p>
+</div>
 
 Extract every frame from a video or an animated GIF as a numbered PNG or JPG on Windows. A separate `contact-sheet.png` shows all frames in one grid. VideoToFrames works locally and leaves the original file in place by default.
 
